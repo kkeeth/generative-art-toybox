@@ -70,6 +70,12 @@ const TYPE   = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 let FRAME = { m: 0, band: 0, ts: 10, x0: 0, y0: 0, x1: 0, y1: 0 };
 let showFrame = true;
 let treeNo = 1;             // 通し番号：この画面で何本目の木か
+let cyc = 0, clock = 0;     // 一周の中のフレーム / 通算のフレーム
+
+// ---- 書き出し：c で一枚、s で一周（渦が現れてから闇に消えるまで）を GIF に ----
+const GIF_SIZE = 720;       // GIF の長辺（px）。大きくするほど重くなる
+const GIF_STEP = 3;         // 何フレームごとに一コマ刻むか（3 で 20fps、一周 800 コマ）
+let rec = null;             // 書き出し中の GIF
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
@@ -782,13 +788,22 @@ function spawn(growFront) {
 }
 
 function draw() {
-  phase = (frameCount % CYCLE_FRAMES) / CYCLE_FRAMES;
-  if (frameCount % CYCLE_FRAMES === 0) {
+  if (!rec) { step(); return; }
+  // GIF の書き出し中は画面の速さに縛られず、一コマずつ進めては刻む
+  const t0 = performance.now();
+  do { step(); recordFrame(); } while (rec && performance.now() - t0 < 30);
+}
+
+// 一周の中を一フレーム進める
+function step() {
+  if (cyc >= CYCLE_FRAMES) {
     // 次の木へ：残像も粒子も持ち越さず、まっさらな闇から始める
+    cyc = 0;
     trail.clear(); RES.fill(0); particles = [];
     bakeField();
     treeNo++;
   }
+  phase = cyc / CYCLE_FRAMES;
 
   let intensity;
   if (phase < 0.05)      intensity = pow(phase / 0.05, 1.2);
@@ -822,7 +837,7 @@ function draw() {
   const tctx = trail.drawingContext;
   tctx.lineCap = 'round';
 
-  const t = frameCount * 0.00014;
+  const t = clock * 0.00014;
 
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
@@ -873,7 +888,7 @@ function draw() {
     }
 
     // 場の外のゆるい流れは変化が遅いので、粒ごとに 3 フレームに一度だけ測り直す（ノイズ計算が重いため）
-    if (p.tick < 0 || (frameCount + p.tick) % 3 === 0) {
+    if (p.tick < 0 || (clock + p.tick) % 3 === 0) {
       const a = ambient(p.x, p.y, t);
       p.ax = a[0]; p.ay = a[1];
       if (p.tick < 0) p.tick = i % 3;
@@ -949,7 +964,7 @@ function draw() {
     tctx.lineWidth = max(0.0001, p.w * (0.35 + fade) * press * (1 + w * 0.7) * (1 + LEAF_DAB * leafK));
     tctx.beginPath(); tctx.moveTo(px, py); tctx.lineTo(p.x, p.y); tctx.stroke();
 
-    if (frameCount % 2 === 0) {
+    if (clock % 2 === 0) {
       // 痕跡。葉叢では広く濃く残し、葉の塊のやわらかい光にする
       const rx = (p.x / RES_S) | 0, ry = (p.y / RES_S) | 0, R = leafK > 0.2 ? 1 : 0;
       if (rx >= R && ry >= R && rx < resW - R && ry < resH - R) {
@@ -970,7 +985,7 @@ function draw() {
   }
 
   // 痕跡はゆっくり褪せる。場がほどけはじめると褪せ方を速める
-  if (frameCount % 2 === 0) {
+  if (clock % 2 === 0) {
     const f = phase > 0.74 ? pow((phase - 0.74) / 0.26, 2.0) * 9.0 : 0;
     fadeResidue(RES_KEEP * RES_KEEP * pow(1 - f / 255, 2 / 12));
   }
@@ -997,6 +1012,8 @@ function draw() {
 
   textCtx.clearRect(0, 0, width, height);
   drawText(textCtx, showHud);
+  if (rec) recLabel(textCtx);
+  cyc++; clock++;
 }
 
 function ease(x) { return x * x * (3 - 2 * x); }
@@ -1021,23 +1038,24 @@ function label(ctx, str, x, y, align, a, track) {
 }
 
 // 動かない部分：枠、上下の罫線、等間隔の点の面、題と日付。木が消えてもこれは残る
-function drawSheet(ctx) {
+// px は描き先の一画素の大きさ（画面なら 1/DPR、縮めた GIF なら 1 より大きい）
+function drawSheet(ctx, px = 1 / DPR) {
   const { m, band, ts, x0, y0, x1, y1 } = FRAME;
   ctx.clearRect(0, 0, width, height);
   ctx.strokeStyle = rgba(INK, 0.34);
-  ctx.lineWidth = 1 / DPR;                          // いちばん細い線
+  ctx.lineWidth = px;                               // いちばん細い線
   ctx.strokeRect(m, m, width - 2 * m, height - 2 * m);
   ctx.beginPath();
   ctx.moveTo(m, y0); ctx.lineTo(x1, y0);
   ctx.moveTo(m, y1); ctx.lineTo(x1, y1);
   ctx.stroke();
 
-  const gap = round(ts * 1.8);
+  const gap = round(ts * 1.8), d = max(1, px);       // 縮めても点が消えないよう、一画素は保つ
   ctx.fillStyle = rgba(INK, 0.24);
   const ox = x0 + ((x1 - x0) % gap) / 2 + gap / 2;
   for (let y = y1 - gap; y > y0 + gap * 0.4; y -= gap)
     for (let x = ox; x < x1 - gap * 0.4; x += gap)
-      ctx.fillRect(x - 0.5, y - 0.5, 1, 1);
+      ctx.fillRect(x - d / 2, y - d / 2, d, d);
 
   const pad = round(ts * 1.1);
   label(ctx, TITLE, x0 + pad, m + band / 2, 'left', 0.78, `${ts * 0.28}px`);
@@ -1045,7 +1063,7 @@ function drawSheet(ctx) {
 }
 
 // 毎フレーム変わる部分：通し番号、逸脱率と段階、一周を一秒ごとに刻む目盛り、操作の案内
-function drawText(ctx, withHud) {
+function drawText(ctx, withHud, px = 1 / DPR) {
   const { m, band, ts, x0, y1, x1 } = FRAME;
   ctx.save();
   if (showFrame) {
@@ -1059,7 +1077,7 @@ function drawText(ctx, withHud) {
     const sw = min((x1 - x0) * 0.34, N * 9);
     const sx = (width - sw) / 2;
     const by = y1 + band / 2 + ts * 0.45;
-    ctx.lineWidth = 1 / DPR;
+    ctx.lineWidth = px;
     for (let i = 0; i <= N; i++) {
       const x = round(sx + sw * i / N);
       const tall = i % 10 === 0 ? ts * 0.9 : i % 5 === 0 ? ts * 0.6 : ts * 0.35;
@@ -1071,7 +1089,7 @@ function drawText(ctx, withHud) {
   }
 
   if (withHud) {
-    const help = `[ / ] strays    t new tree    c clear    f frame    h hide    s save`;
+    const help = `[ / ] strays    t new tree    x clear    f frame    h hide    c capture    s gif`;
     ctx.font = `${max(9, FRAME.ts - 1)}px ${TYPE}`;
     ctx.letterSpacing = '0px';
     ctx.fillStyle = 'rgba(140,155,190,0.45)';
@@ -1089,7 +1107,7 @@ function drawText(ctx, withHud) {
   ctx.restore();
 }
 
-// 保存：粒子の画面を高精細の大きさへ引き伸ばし、その上に枠と文字を重ねる（操作の案内は入れない）
+// 一枚：粒子の画面を高精細の大きさへ引き伸ばし、その上に枠と文字を重ねる（操作の案内は入れない）
 function savePoster() {
   const c = document.createElement('canvas');
   c.width = round(width * DPR); c.height = round(height * DPR);
@@ -1100,32 +1118,242 @@ function savePoster() {
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawText(ctx, false);
   }
-  c.toBlob(b => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(b);
-    a.download = `yggdrasil-${NUMBER}-${nf(treeNo, 3)}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  });
+  c.toBlob(b => download(b, `yggdrasil-${NUMBER}-${nf(treeNo, 3)}.png`));
+}
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// -----------------------------------------------------------------
+//  一周の GIF：今の木を渦のはじめからやり直し、闇に消えるまでを刻む。
+//  書き出し中の画面は早送りのように進み、終わると保存して、そのまま次の木へ続く
+// -----------------------------------------------------------------
+function startGif() {
+  const k = min(1, GIF_SIZE / max(width, height));
+  const gw = round(width * k), gh = round(height * k);
+  const cv = document.createElement('canvas');
+  cv.width = gw; cv.height = gh;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  // 枠は動かないので GIF の大きさで一度だけ描く。縮めても罫線と点が一画素は残るように
+  const sheet = document.createElement('canvas');
+  sheet.width = gw; sheet.height = gh;
+  const sctx = sheet.getContext('2d');
+  sctx.setTransform(k, 0, 0, k, 0, 0);
+  drawSheet(sctx, 1 / k);
+  rec = { gif: new GifWriter(gw, gh), cv, ctx, sheet, k, tree: treeNo, frame: showFrame };
+  cyc = 0;
+  trail.clear(); RES.fill(0); particles = [];
+}
+
+function recordFrame() {
+  const f = cyc - 1;                                   // いま描き終えたフレーム
+  if (f % GIF_STEP === 0) {
+    const { ctx, cv, sheet, k } = rec;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(drawingContext.canvas, 0, 0, cv.width, cv.height);
+    if (rec.frame) {
+      ctx.drawImage(sheet, 0, 0);
+      ctx.setTransform(k, 0, 0, k, 0, 0);
+      drawText(ctx, false, 1 / k);
+    }
+    rec.gif.frame(ctx.getImageData(0, 0, cv.width, cv.height).data, round(GIF_STEP * 100 / 60));
+  }
+  if (cyc >= CYCLE_FRAMES) {                           // 一周を終えた（最後のコマは闇）
+    download(rec.gif.finish(), `yggdrasil-${NUMBER}-${nf(rec.tree, 3)}.gif`);
+    rec = null;
+  }
+}
+
+function recLabel(ctx) {
+  ctx.save();
+  ctx.font = `${max(9, FRAME.ts - 1)}px ${TYPE}`;
+  ctx.letterSpacing = '0px';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = rgba(HEAT, 0.9);
+  ctx.fillText(`● rec gif  ${floor(cyc / CYCLE_FRAMES * 100)}%    esc cancel`,
+               showFrame ? FRAME.x1 : width - 14, showFrame ? FRAME.m / 2 : 20);
+  ctx.restore();
 }
 
 function keyPressed() {
+  if (rec) {                                           // 書き出し中は esc での中止だけ受け付ける
+    if (keyCode === ESCAPE) rec = null;
+    return;
+  }
   if (key === '[') STRAY_RATIO = max(0, STRAY_RATIO - 0.02);
   if (key === ']') STRAY_RATIO = min(1, STRAY_RATIO + 0.02);
   if (key === 't' || key === 'T') { bakeField(); treeNo++; }
-  if (key === 'c' || key === 'C') { makeLayers(); particles = []; }
+  if (key === 'x' || key === 'X') { makeLayers(); particles = []; }
   if (key === 'f' || key === 'F') {
     showFrame = !showFrame;
     frameCv.style.display = showFrame ? 'block' : 'none';
   }
   if (key === 'h' || key === 'H') showHud = !showHud;
-  if (key === 's' || key === 'S') savePoster();
+  if (key === 'c' || key === 'C') savePoster();
+  if (key === 's' || key === 'S') startGif();
 }
 
 function windowResized() {
+  rec = null;                                          // 大きさが変わると GIF のコマがそろわない
   resizeCanvas(windowWidth, windowHeight);
   layout();
   makeLayers();
   makeOverlay();
   bakeField();
+}
+
+// =================================================================
+//  GIF の符号化（外部の道具を使わずにここで書く）
+//  一コマごとに 256 色へ減らし（中央値分割）、GIF 標準の LZW で圧縮する
+// =================================================================
+class GifWriter {
+  constructor(w, h) {
+    this.w = w; this.h = h;
+    this.parts = [];
+    const o = this.out = new ByteOut(1 << 20);
+    o.str('GIF89a');
+    o.u16(w); o.u16(h);
+    o.byte(0); o.byte(0); o.byte(0);                   // 共通の色表は持たず、コマごとに持つ
+    o.byte(0x21); o.byte(0xff); o.byte(11); o.str('NETSCAPE2.0');
+    o.byte(3); o.byte(1); o.u16(0); o.byte(0);         // くり返し再生
+  }
+  frame(rgba, delay) {
+    const { palette, index } = quantize256(rgba);
+    const o = this.out;
+    o.byte(0x21); o.byte(0xf9); o.byte(4); o.byte(4); o.u16(delay); o.byte(0); o.byte(0);
+    o.byte(0x2c); o.u16(0); o.u16(0); o.u16(this.w); o.u16(this.h); o.byte(0x87);
+    o.bytes(palette, 768);
+    lzw(index, o);
+    this.parts.push(o.take());
+  }
+  finish() {
+    this.out.byte(0x3b);
+    this.parts.push(this.out.take());
+    return new Blob(this.parts, { type: 'image/gif' });
+  }
+}
+
+class ByteOut {
+  constructor(cap) { this.a = new Uint8Array(cap); this.n = 0; }
+  room(k) {
+    if (this.n + k <= this.a.length) return;
+    const b = new Uint8Array(Math.max(this.a.length * 2, this.n + k));
+    b.set(this.a.subarray(0, this.n)); this.a = b;
+  }
+  byte(v) { this.room(1); this.a[this.n++] = v; }
+  u16(v) { this.byte(v & 255); this.byte((v >> 8) & 255); }
+  str(s) { for (let i = 0; i < s.length; i++) this.byte(s.charCodeAt(i)); }
+  bytes(src, len) { this.room(len); this.a.set(src.subarray(0, len), this.n); this.n += len; }
+  take() { const r = this.a.slice(0, this.n); this.n = 0; return r; }
+}
+
+// 減色：色を各 5bit の箱に数え、画素の多い・幅の広い箱から順に重み付きの中央で割る
+const QH = new Uint32Array(32768), QR = new Uint32Array(32768),
+      QG = new Uint32Array(32768), QB = new Uint32Array(32768);
+const QBIN = new Int32Array(32768), QMAP = new Uint8Array(32768);
+let QKEY = null, QIDX = null;
+
+function quantize256(rgba) {
+  const n = rgba.length >> 2;
+  if (!QKEY || QKEY.length !== n) { QKEY = new Uint16Array(n); QIDX = new Uint8Array(n); }
+  QH.fill(0); QR.fill(0); QG.fill(0); QB.fill(0);
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    const r = rgba[j], g = rgba[j + 1], b = rgba[j + 2];
+    const k = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+    QKEY[i] = k; QH[k]++; QR[k] += r; QG[k] += g; QB[k] += b;
+  }
+  let nb = 0;
+  for (let k = 0; k < 32768; k++) if (QH[k]) QBIN[nb++] = k;
+
+  const boxes = [qBox(0, nb)];
+  while (boxes.length < 256) {
+    let bi = -1, best = 0;
+    for (let i = 0; i < boxes.length; i++) if (boxes[i].score > best) { best = boxes[i].score; bi = i; }
+    if (bi < 0) break;                                 // もう割れない（色が 256 より少ない）
+    const { s, e, axis, cnt } = boxes[bi];
+    const sh = axis === 0 ? 10 : axis === 1 ? 5 : 0;
+    QBIN.subarray(s, e).sort((x, y) => ((x >> sh) & 31) - ((y >> sh) & 31));
+    let m = s, acc = 0;
+    for (; m < e - 1; m++) { acc += QH[QBIN[m]]; if (acc * 2 >= cnt) break; }
+    m = constrain(m + 1, s + 1, e - 1);
+    boxes[bi] = qBox(s, m);
+    boxes.push(qBox(m, e));
+  }
+
+  const palette = new Uint8Array(768);
+  boxes.forEach((bx, i) => {
+    let c = 0, r = 0, g = 0, b = 0;
+    for (let j = bx.s; j < bx.e; j++) {
+      const k = QBIN[j];
+      c += QH[k]; r += QR[k]; g += QG[k]; b += QB[k]; QMAP[k] = i;
+    }
+    palette[i * 3] = Math.round(r / c); palette[i * 3 + 1] = Math.round(g / c); palette[i * 3 + 2] = Math.round(b / c);
+  });
+  for (let i = 0; i < n; i++) QIDX[i] = QMAP[QKEY[i]];
+  return { palette, index: QIDX };
+}
+
+function qBox(s, e) {
+  let r0 = 31, r1 = 0, g0 = 31, g1 = 0, b0 = 31, b1 = 0, cnt = 0;
+  for (let i = s; i < e; i++) {
+    const k = QBIN[i], r = k >> 10, g = (k >> 5) & 31, b = k & 31;
+    if (r < r0) r0 = r; if (r > r1) r1 = r;
+    if (g < g0) g0 = g; if (g > g1) g1 = g;
+    if (b < b0) b0 = b; if (b > b1) b1 = b;
+    cnt += QH[k];
+  }
+  // 目は緑の違いに敏く、青に鈍い
+  const dr = (r1 - r0) * 1.0, dg = (g1 - g0) * 1.2, db = (b1 - b0) * 0.8;
+  const axis = dr >= dg && dr >= db ? 0 : dg >= db ? 1 : 2;
+  const range = Math.max(dr, dg, db);
+  return { s, e, cnt, axis, score: e - s > 1 ? cnt * range : 0 };
+}
+
+// 圧縮：LZW（符号長 9〜12bit、表が満ちたら初期化）。表は世代番号つきで、初期化のたびに消さない
+const LZW_TAB = new Int32Array(1 << 20);
+const LZW_BLK = new Uint8Array(256);
+let lzwGen = 0;
+
+function lzw(index, o) {
+  const n = index.length, blk = LZW_BLK;
+  let acc = 0, nbit = 0, bl = 0, size = 9, maxc = 511, next = 258;
+  const put = code => {
+    acc |= code << nbit; nbit += size;
+    while (nbit >= 8) {
+      blk[bl++] = acc & 255; acc >>>= 8; nbit -= 8;
+      if (bl === 255) { o.byte(255); o.bytes(blk, 255); bl = 0; }
+    }
+  };
+  const emit = code => {
+    put(code);
+    if (next > maxc && size < 12) { size++; maxc = size === 12 ? 4096 : (1 << size) - 1; }
+  };
+  const clear = () => {
+    next = 258; put(256); size = 9; maxc = 511;
+    if (++lzwGen >= (1 << 19)) { LZW_TAB.fill(0); lzwGen = 1; }
+  };
+
+  o.byte(8);                                           // 最小の符号長（256 色）
+  clear();
+  let prefix = index[0];
+  for (let i = 1; i < n; i++) {
+    const k = index[i], key = (prefix << 8) | k, v = LZW_TAB[key];
+    if ((v >>> 12) === lzwGen) { prefix = v & 4095; continue; }
+    emit(prefix);
+    if (next < 4096) LZW_TAB[key] = (lzwGen << 12) | next++;
+    else clear();
+    prefix = k;
+  }
+  emit(prefix);
+  emit(257);
+  if (nbit > 0) { blk[bl++] = acc & 255; }
+  if (bl) { o.byte(bl); o.bytes(blk, bl); }
+  o.byte(0);
 }
