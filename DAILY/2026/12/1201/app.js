@@ -10,8 +10,6 @@
 //  場がほどけると木は散り、痕跡も闇に溶けて跡形なく消え、また渦から始まる。
 //  一部の粒子は最後まで場を読まない。
 //  核は白く、幹は茶、根は焦げ茶、葉は緑。粒はいる場所の色へ少しずつ染まる。
-//  画面はポスターの枠組みを持つ。細い罫線・隅の小さな文字・等間隔の点の面は
-//  動かずに残り、木だけがその窓の中で満ちて、消える。
 // ---------------------------------------------------------------
 
 let STRAY_RATIO   = 0.14;   // 場を読まない個体の割合
@@ -24,8 +22,8 @@ const PIPE = 2.0;           // 太さの合成則（ダ・ヴィンチ則）
 const AGE  = 0.025;         // 一節ごとの肥大。長い枝ほど根元が太る
 
 const BG   = [0, 0, 0];
-const INK  = [196, 212, 255];   // 場の外を漂う粒・逸脱する粒・枠の文字
-const HEAT = [255, 138, 72];
+const INK  = [196, 212, 255];   // 場の外を漂う粒・逸脱する粒
+const HEAT = [255, 138, 72];    // 書き出し中の表示
 // 木の色。核は白、幹は茶、根へ下るほど焦げ茶、枝先へ上るほど緑に寄せる。
 // 粒は場の色へゆっくり染まるので、境目は流れに沿ったグラデーションになる
 // 茶は暗い橙なので、黒の上で明るく重なると橙に見える。彩度を抑えて置く
@@ -62,13 +60,9 @@ let HWREF = 1;              // 幹の太さの目安。太い所ほど粒子を�
 let FRONT_SOFT = 0.03;      // 伸びる先端のぼかし幅（生える順の単位）
 let phase = 0, showHud = true;
 
-// ---- ポスターの枠組み：木は窓の中だけで起こり、枠と文字は残り続ける ----
-const TITLE  = 'yggdrasil';
 const NUMBER = '1201';
-const DATE   = '2026.12.01';
 const TYPE   = '"Helvetica Neue", Helvetica, Arial, sans-serif';
-let FRAME = { m: 0, band: 0, ts: 10, x0: 0, y0: 0, x1: 0, y1: 0 };
-let showFrame = true;
+let WIN = { m: 0, ts: 10, x0: 0, y0: 0, x1: 0, y1: 0 };   // 木を収める範囲（画面の縁から少し内側）
 let treeNo = 1;             // 通し番号：この画面で何本目の木か
 let cyc = 0, clock = 0;     // 一周の中のフレーム / 通算のフレーム
 
@@ -76,10 +70,11 @@ let cyc = 0, clock = 0;     // 一周の中のフレーム / 通算のフレー�
 const GIF_SIZE = 720;       // GIF の長辺（px）。大きくするほど重くなる
 const GIF_STEP = 3;         // 何フレームごとに一コマ刻むか（3 で 20fps、一周 800 コマ）
 let rec = null;             // 書き出し中の GIF
+const QUALITY  = 2;         // 描画の細かさの上限（2 で Retina の画面に合わせる。重いときは 1）
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
-  pixelDensity(1);
+  pixelDensity(density());
   layout();
   makeLayers();
   makeOverlay();
@@ -87,18 +82,23 @@ function setup() {
   background(BG);
 }
 
-// 余白・帯・文字の大きさ。木はこの窓（x0..x1, y0..y1）の中に収める
+// 余白と文字の大きさ。木はこの範囲（x0..x1, y0..y1）の中に収める
 function layout() {
   const base = min(width, height);
   const m = round(max(16, base * 0.035));
-  const band = round(max(22, base * 0.03));
-  FRAME = { m, band, ts: max(10, round(base * 0.0115)),
-            x0: m, y0: m + band, x1: width - m, y1: height - m - band };
+  WIN = { m, ts: max(10, round(base * 0.0115)), x0: m, y0: m, x1: width - m, y1: height - m };
+}
+
+// 描画の細かさ：画面の画素の細かさ（Retina なら 2）に合わせて描く。
+// 1 倍で描いて引き伸ばすと線がぼやけるため。重いときは QUALITY を 1 にする
+function density() {
+  return min(QUALITY, window.devicePixelRatio || 1);
 }
 
 function makeLayers() {
+  if (trail) trail.remove();
   trail = createGraphics(width, height);
-  trail.pixelDensity(1); trail.clear();
+  trail.pixelDensity(density()); trail.background(0);   // 不透明な黒（引き算で暗い残りを消すため）
   resW = ceil(width / RES_S); resH = ceil(height / RES_S);
   RES = new Float32Array(resW * resH * 3);
   if (!resCv) resCv = document.createElement('canvas');
@@ -109,32 +109,21 @@ function makeLayers() {
 }
 
 // -----------------------------------------------------------------
-//  重ね描き：罫線・点・文字は、粒子の画面（1 倍）とは別の高精細なキャンバスに描く。
-//  本体を 2 倍にすると描画が半分の速さになり、動きまで遅くなるため
+//  操作の案内と書き出し中の表示は、作品の画面とは別のキャンバスに重ねる（保存には入らない）
 // -----------------------------------------------------------------
-let frameCv, textCv, textCtx, DPR = 1;
+let textCv, textCtx, DPR = 1;
 
 function makeOverlay() {
-  DPR = min(2, window.devicePixelRatio || 1);
-  if (!frameCv) { frameCv = overlayCanvas(); textCv = overlayCanvas(); }
-  drawSheet(sizeOverlay(frameCv));
-  textCtx = sizeOverlay(textCv);
-  frameCv.style.display = showFrame ? 'block' : 'none';
-}
-
-function overlayCanvas() {
-  const c = document.createElement('canvas');
-  c.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;';
-  document.body.appendChild(c);
-  return c;
-}
-
-function sizeOverlay(c) {
-  c.width = round(width * DPR); c.height = round(height * DPR);
-  c.style.width = width + 'px'; c.style.height = height + 'px';
-  const ctx = c.getContext('2d');
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  return ctx;
+  DPR = density();
+  if (!textCv) {
+    textCv = document.createElement('canvas');
+    textCv.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;';
+    document.body.appendChild(textCv);
+  }
+  textCv.width = round(width * DPR); textCv.height = round(height * DPR);
+  textCv.style.width = width + 'px'; textCv.style.height = height + 'px';
+  textCtx = textCv.getContext('2d');
+  textCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
 }
 
 // =================================================================
@@ -186,12 +175,12 @@ function bakeField() {
 // -----------------------------------------------------------------
 function growTree(base) {
   const H = height;
-  const top = FRAME.y0 + max(12, H * 0.02);   // 樹冠の天井：枠の上罫線より下に収める
+  const top = WIN.y0 + max(12, H * 0.02);   // 樹冠の天井：画面の上の縁より少し下
   const span = CY - top;
   const R0 = VR * 1.25;                  // 核の円の見かけの半径
   const Ty = CY - R0 * 2.1;              // 幹の頂（主枝の分かれ目）
   const D = max(6, base * 0.012);        // 一節の長さ
-  const MARGIN = FRAME.x0 + max(18, width * 0.025);
+  const MARGIN = WIN.x0 + max(18, width * 0.025);
 
   const hwFlare = base * 0.18;           // 根張り
   const hwCore  = base * 0.15;           // 核のまわり。核の円よりひと回り太い
@@ -370,7 +359,7 @@ function growTree(base) {
                        : mix(BARK, ROOT, constrain((nd.y - CY) / (GROUND - CY), 0, 1));
     }
     if (nd.kind === 'root') {                      // 見えている範囲（下の罫線まで）で焦げ茶に落としきる
-      return mix(ROOT, ROOT_DEEP, pow(constrain((nd.y - GROUND) / (FRAME.y1 - GROUND), 0, 1), 0.8));
+      return mix(ROOT, ROOT_DEEP, pow(constrain((nd.y - GROUND) / (WIN.y1 - GROUND), 0, 1), 0.8));
     }
     const m = constrain(map(nd.hw, hwTop * 0.42, hwTop * 0.10, 0, 1), 0, 1);   // 0：太い主枝 … 1：小枝
     return m < 0.5 ? mix(BARK_HI, TWIG, m / 0.5) : mix(TWIG, leafAt(nd.y, 0), (m - 0.5) / 0.5);
@@ -413,8 +402,8 @@ function growTree(base) {
     const chance = nd.kids.length === 0 ? 0.95 : (nd.h <= 5 ? 0.4 : 0);
     if (random() > chance) continue;
     const r = max(10, base * random(0.018, 0.034));
-    const x = constrain(nd.x + random(-8, 8), FRAME.x0 + r + 4, FRAME.x1 - r - 4);
-    const y = max(nd.y + random(-8, 8), FRAME.y0 + r + 4);
+    const x = constrain(nd.x + random(-8, 8), WIN.x0 + r + 4, WIN.x1 - r - 4);
+    const y = max(nd.y + random(-8, 8), WIN.y0 + r + 4);
     eddies.push({ x, y, r, dir: random() < 0.5 ? 1 : -1, g: nd.g + random(20),
                   c: leafAt(y, random(-0.25, 0.25)) });          // 葉叢ごとに少しずつ色が違う
   }
@@ -429,8 +418,8 @@ function growTree(base) {
     const chance = nd.kids.length === 0 ? 1 : nd.h <= 3 ? 0.6 : 0.3;
     if (random() > chance) continue;
     const r = base * random(0.05, 0.09);
-    const x = constrain(nd.x + random(-10, 10), FRAME.x0 + r * 0.7, FRAME.x1 - r * 0.7);
-    const y = max(nd.y + random(-10, 6), FRAME.y0 + r * 0.7);
+    const x = constrain(nd.x + random(-10, 10), WIN.x0 + r * 0.7, WIN.x1 - r * 0.7);
+    const y = max(nd.y + random(-10, 6), WIN.y0 + r * 0.7);
     foliage.push({ x, y, r, g: nd.g + random(30), c: leafAt(y, random(-0.3, 0.3)), thin: thinAt(y) });
   }
   // ドームの内側にも葉叢を置き、樹冠を縁だけの輪にしない。
@@ -447,7 +436,7 @@ function growTree(base) {
     }
     if (!best) continue;
     const r = base * random(0.05, 0.085);
-    foliage.push({ x: constrain(x, FRAME.x0 + r * 0.7, FRAME.x1 - r * 0.7), y: max(y, FRAME.y0 + r * 0.7),
+    foliage.push({ x: constrain(x, WIN.x0 + r * 0.7, WIN.x1 - r * 0.7), y: max(y, WIN.y0 + r * 0.7),
                    r, g: best.g + random(40), c: leafAt(y, random(-0.3, 0.3)), thin: thinAt(y) });
     placed++;
   }
@@ -788,18 +777,18 @@ function spawn(growFront) {
 }
 
 function draw() {
-  if (!rec) { step(); return; }
+  if (!rec) { stepFrame(); return; }
   // GIF の書き出し中は画面の速さに縛られず、一コマずつ進めては刻む
   const t0 = performance.now();
-  do { step(); recordFrame(); } while (rec && performance.now() - t0 < 30);
+  do { stepFrame(); recordFrame(); } while (rec && performance.now() - t0 < 30);
 }
 
 // 一周の中を一フレーム進める
-function step() {
+function stepFrame() {
   if (cyc >= CYCLE_FRAMES) {
     // 次の木へ：残像も粒子も持ち越さず、まっさらな闇から始める
     cyc = 0;
-    trail.clear(); RES.fill(0); particles = [];
+    trail.background(0); RES.fill(0); particles = [];
     bakeField();
     treeNo++;
   }
@@ -835,6 +824,14 @@ function step() {
   trail.rect(0, 0, width, height);
   // 粒の線はキャンバスへ直接描く（p5 の stroke() は粒ごとに色を作り直すため重い）
   const tctx = trail.drawingContext;
+  // 薄い黒を重ねるだけでは、8bit の丸めで暗い残りが消えきらない（GPU で描くと 25 前後が残る）。
+  // 場の外を漂う粒の淡い線がそのまま溜まり、背景全体が灰色にざらつく。
+  // 毎フレーム全体から 1 だけ引いて（max(v,1) − 1）、暗い残りを確実に闇へ戻す
+  tctx.save();
+  tctx.fillStyle = 'rgb(1,1,1)';
+  tctx.globalCompositeOperation = 'lighten';    tctx.fillRect(0, 0, width, height);
+  tctx.globalCompositeOperation = 'difference'; tctx.fillRect(0, 0, width, height);
+  tctx.restore();
   tctx.lineCap = 'round';
 
   const t = clock * 0.00014;
@@ -996,11 +993,6 @@ function step() {
   if (fadeOut > 0) {
     const ctx = drawingContext;
     ctx.save();
-    if (showFrame) {                       // 木は窓の中だけ。根は下の罫線で断ち切られる
-      ctx.beginPath();
-      ctx.rect(FRAME.x0, FRAME.y0, FRAME.x1 - FRAME.x0, FRAME.y1 - FRAME.y0);
-      ctx.clip();
-    }
     blendMode(ADD);
     ctx.globalAlpha = fadeOut;
     ctx.drawImage(resCv, 0, 0, width, height);
@@ -1011,7 +1003,7 @@ function step() {
   }
 
   textCtx.clearRect(0, 0, width, height);
-  drawText(textCtx, showHud);
+  if (showHud) drawHud(textCtx);
   if (rec) recLabel(textCtx);
   cyc++; clock++;
 }
@@ -1028,97 +1020,23 @@ function stageName() {
 
 const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
-function label(ctx, str, x, y, align, a, track) {
-  ctx.font = `${FRAME.ts}px ${TYPE}`;
-  ctx.letterSpacing = track || '0px';
-  ctx.textAlign = align;
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = rgba(INK, a);
-  ctx.fillText(str, x, y);
-}
-
-// 動かない部分：枠、上下の罫線、等間隔の点の面、題と日付。木が消えてもこれは残る
-// px は描き先の一画素の大きさ（画面なら 1/DPR、縮めた GIF なら 1 より大きい）
-function drawSheet(ctx, px = 1 / DPR) {
-  const { m, band, ts, x0, y0, x1, y1 } = FRAME;
-  ctx.clearRect(0, 0, width, height);
-  ctx.strokeStyle = rgba(INK, 0.34);
-  ctx.lineWidth = px;                               // いちばん細い線
-  ctx.strokeRect(m, m, width - 2 * m, height - 2 * m);
-  ctx.beginPath();
-  ctx.moveTo(m, y0); ctx.lineTo(x1, y0);
-  ctx.moveTo(m, y1); ctx.lineTo(x1, y1);
-  ctx.stroke();
-
-  const gap = round(ts * 1.8), d = max(1, px);       // 縮めても点が消えないよう、一画素は保つ
-  ctx.fillStyle = rgba(INK, 0.24);
-  const ox = x0 + ((x1 - x0) % gap) / 2 + gap / 2;
-  for (let y = y1 - gap; y > y0 + gap * 0.4; y -= gap)
-    for (let x = ox; x < x1 - gap * 0.4; x += gap)
-      ctx.fillRect(x - d / 2, y - d / 2, d, d);
-
-  const pad = round(ts * 1.1);
-  label(ctx, TITLE, x0 + pad, m + band / 2, 'left', 0.78, `${ts * 0.28}px`);
-  label(ctx, DATE, x0 + pad, y1 + band / 2, 'left', 0.55);
-}
-
-// 毎フレーム変わる部分：通し番号、逸脱率と段階、一周を一秒ごとに刻む目盛り、操作の案内
-function drawText(ctx, withHud, px = 1 / DPR) {
-  const { m, band, ts, x0, y1, x1 } = FRAME;
+// 操作の案内（h で隠す）。作品の画面には描かないので、保存した画像には入らない
+function drawHud(ctx) {
+  const help = `[ / ] strays    t new tree    x clear    h hide    c capture    s gif`;
+  const lines = [`${stageName()}   ${nf(phase * 100, 2, 0)}%`,
+                 `strays ${nf(STRAY_RATIO * 100, 2, 0)}%   particles ${particles.length}`, help];
   ctx.save();
-  if (showFrame) {
-    const pad = round(ts * 1.1);
-    label(ctx, `№ ${NUMBER} — ${nf(treeNo, 3)}`, x1 - pad, m + band / 2, 'right', 0.55);
-    label(ctx, `strays ${nf(STRAY_RATIO * 100, 2, 0)}%      ${stageName()}`,
-          x1 - pad, y1 + band / 2, 'right', 0.55);
-
-    // 過ぎた目盛りは少し明るく、いまの位置にだけ色を差す
-    const N = round(CYCLE_FRAMES / 60);
-    const sw = min((x1 - x0) * 0.34, N * 9);
-    const sx = (width - sw) / 2;
-    const by = y1 + band / 2 + ts * 0.45;
-    ctx.lineWidth = px;
-    for (let i = 0; i <= N; i++) {
-      const x = round(sx + sw * i / N);
-      const tall = i % 10 === 0 ? ts * 0.9 : i % 5 === 0 ? ts * 0.6 : ts * 0.35;
-      ctx.strokeStyle = rgba(INK, i / N <= phase ? 0.62 : 0.22);
-      ctx.beginPath(); ctx.moveTo(x, by); ctx.lineTo(x, by - tall); ctx.stroke();
-    }
-    ctx.fillStyle = rgba(HEAT, 0.9);
-    ctx.fillRect(sx + sw * phase - 1, by - ts * 1.1, 2, ts * 1.1);
-  }
-
-  if (withHud) {
-    const help = `[ / ] strays    t new tree    x clear    f frame    h hide    c capture    s gif`;
-    ctx.font = `${max(9, FRAME.ts - 1)}px ${TYPE}`;
-    ctx.letterSpacing = '0px';
-    ctx.fillStyle = 'rgba(140,155,190,0.45)';
-    ctx.textBaseline = 'middle';
-    if (showFrame) {                                // 枠の外の余白に、操作だけを小さく
-      ctx.textAlign = 'center';
-      ctx.fillText(`${help}    particles ${particles.length}`, width / 2, m / 2);
-    } else {
-      ctx.textAlign = 'left';
-      const lines = [`${stageName()}   ${nf(phase * 100, 2, 0)}%`,
-                     `strays ${nf(STRAY_RATIO * 100, 2, 0)}%   particles ${particles.length}`, help];
-      lines.forEach((t, i) => ctx.fillText(t, 14, 20 + i * 15));
-    }
-  }
+  ctx.font = `${max(9, WIN.ts - 1)}px ${TYPE}`;
+  ctx.fillStyle = 'rgba(140,155,190,0.45)';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  lines.forEach((t, i) => ctx.fillText(t, 14, 20 + i * 15));
   ctx.restore();
 }
 
-// 一枚：粒子の画面を高精細の大きさへ引き伸ばし、その上に枠と文字を重ねる（操作の案内は入れない）
+// 一枚：作品の画面だけをそのまま保存する（操作の案内は入れない）
 function savePoster() {
-  const c = document.createElement('canvas');
-  c.width = round(width * DPR); c.height = round(height * DPR);
-  const ctx = c.getContext('2d');
-  ctx.drawImage(drawingContext.canvas, 0, 0, c.width, c.height);
-  if (showFrame) {
-    ctx.drawImage(frameCv, 0, 0);
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    drawText(ctx, false);
-  }
-  c.toBlob(b => download(b, `yggdrasil-${NUMBER}-${nf(treeNo, 3)}.png`));
+  drawingContext.canvas.toBlob(b => download(b, `yggdrasil-${NUMBER}-${nf(treeNo, 3)}.png`));
 }
 
 function download(blob, name) {
@@ -1139,29 +1057,17 @@ function startGif() {
   const cv = document.createElement('canvas');
   cv.width = gw; cv.height = gh;
   const ctx = cv.getContext('2d', { willReadFrequently: true });
-  // 枠は動かないので GIF の大きさで一度だけ描く。縮めても罫線と点が一画素は残るように
-  const sheet = document.createElement('canvas');
-  sheet.width = gw; sheet.height = gh;
-  const sctx = sheet.getContext('2d');
-  sctx.setTransform(k, 0, 0, k, 0, 0);
-  drawSheet(sctx, 1 / k);
-  rec = { gif: new GifWriter(gw, gh), cv, ctx, sheet, k, tree: treeNo, frame: showFrame };
+  ctx.imageSmoothingQuality = 'high';
+  rec = { gif: new GifWriter(gw, gh), cv, ctx, tree: treeNo };
   cyc = 0;
-  trail.clear(); RES.fill(0); particles = [];
+  trail.background(0); RES.fill(0); particles = [];
 }
 
 function recordFrame() {
   const f = cyc - 1;                                   // いま描き終えたフレーム
   if (f % GIF_STEP === 0) {
-    const { ctx, cv, sheet, k } = rec;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.imageSmoothingQuality = 'high';
+    const { ctx, cv } = rec;
     ctx.drawImage(drawingContext.canvas, 0, 0, cv.width, cv.height);
-    if (rec.frame) {
-      ctx.drawImage(sheet, 0, 0);
-      ctx.setTransform(k, 0, 0, k, 0, 0);
-      drawText(ctx, false, 1 / k);
-    }
     rec.gif.frame(ctx.getImageData(0, 0, cv.width, cv.height).data, round(GIF_STEP * 100 / 60));
   }
   if (cyc >= CYCLE_FRAMES) {                           // 一周を終えた（最後のコマは闇）
@@ -1172,13 +1078,11 @@ function recordFrame() {
 
 function recLabel(ctx) {
   ctx.save();
-  ctx.font = `${max(9, FRAME.ts - 1)}px ${TYPE}`;
-  ctx.letterSpacing = '0px';
+  ctx.font = `${max(9, WIN.ts - 1)}px ${TYPE}`;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = rgba(HEAT, 0.9);
-  ctx.fillText(`● rec gif  ${floor(cyc / CYCLE_FRAMES * 100)}%    esc cancel`,
-               showFrame ? FRAME.x1 : width - 14, showFrame ? FRAME.m / 2 : 20);
+  ctx.fillText(`● rec gif  ${floor(cyc / CYCLE_FRAMES * 100)}%    esc cancel`, width - 14, 20);
   ctx.restore();
 }
 
@@ -1191,10 +1095,6 @@ function keyPressed() {
   if (key === ']') STRAY_RATIO = min(1, STRAY_RATIO + 0.02);
   if (key === 't' || key === 'T') { bakeField(); treeNo++; }
   if (key === 'x' || key === 'X') { makeLayers(); particles = []; }
-  if (key === 'f' || key === 'F') {
-    showFrame = !showFrame;
-    frameCv.style.display = showFrame ? 'block' : 'none';
-  }
   if (key === 'h' || key === 'H') showHud = !showHud;
   if (key === 'c' || key === 'C') savePoster();
   if (key === 's' || key === 'S') startGif();
@@ -1203,6 +1103,7 @@ function keyPressed() {
 function windowResized() {
   rec = null;                                          // 大きさが変わると GIF のコマがそろわない
   resizeCanvas(windowWidth, windowHeight);
+  if (pixelDensity() !== density()) pixelDensity(density());   // 別の画面へ移ったとき
   layout();
   makeLayers();
   makeOverlay();
