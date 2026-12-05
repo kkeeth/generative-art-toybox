@@ -128,12 +128,20 @@ float density(vec3 p, float cov, bool detail) {
   float y01 = (p.y - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT);
   if (y01 < 0.0 || y01 > 1.0) return 0.0;
 
-  vec3 q = p * vec3(0.17, 0.24, 0.17) + vec3(uTime * 0.012, -uTime * 0.018, 0.0);
-  float n = fbm3(q, detail ? 4 : 3);
+  vec3 drift = vec3(uTime * 0.012, -uTime * 0.018, 0.0);
 
-  // 雲頂の高さ（0..1）
+  // 雲の大きさのばらつき：場所ごとに「大きな塊」か「小さなちぎれ雲」かを決める
+  float sz = fbm2(p.xz * 0.016 + vec2(-4.2, 9.1), 2);
+  float big = smoothstep(0.36, 0.64, sz);
+
+  // 大きな塊（低い周波数）と小さな雲（高い周波数）
+  float nL = fbm3(p * vec3(0.07, 0.10, 0.07) + drift * 0.6, 2);
+  float nS = fbm3(p * vec3(0.30, 0.40, 0.30) + drift * 1.4, detail ? 3 : 2);
+  float n  = mix(nS, nL * 0.72 + nS * 0.28, big);
+
+  // 雲頂の高さ（0..1）。小さな雲の場所は起伏を強めて、ひとつずつ離れさせる
   float topH = -0.22 + 1.12 * cov;
-  float d = topH - y01 + (n - 0.5) * 1.1;
+  float d = topH - y01 + (n - 0.5) * mix(1.45, 1.05, big);
 
   // 底はふんわり
   d *= smoothstep(0.0, 0.22, y01);
