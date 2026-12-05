@@ -1,0 +1,531 @@
+// ---------------------------------------------------------------
+//  above the cloud sea
+//  雲海の上を飛ぶ旅客機。
+//  雲は何枚もの平らな層を重ね、手前ほど速く流す（パララックス）。
+//  色は数色だけに絞り、色の境目をノイズで揺らして切り絵のような面にする。
+//
+//  操作
+//    マウスの上下 : 飛行機の高度を変える
+//    クリック / p : 配色の切り替え
+//    space       : 一時停止
+//    s           : GIF 保存（5 秒）
+//    c           : 画像保存
+// ---------------------------------------------------------------
+
+// ---- 調整つまみ -------------------------------------------------
+let FLIGHT_SPEED = 1.0;   // 雲の流れる速さ（全体の倍率）
+let FADE_SECONDS = 1.4;   // 配色を切り替えるときのフェード時間
+let STEER_EASE   = 0.035; // 高度の追従のなめらかさ
+// ----------------------------------------------------------------
+
+// ---- 配色 -------------------------------------------------------
+// ramp は雲の色（影 → 光）6 段。sunPos は太陽（月）の位置 [x(画面幅比), y]。
+const PALETTES = [
+  {
+    name: '夕凪',
+    skyTop: '#33407e', skyMid: '#c4676d', skyBot: '#f5b47c', sun: '#fff2cc',
+    ramp: ['#4a2a3d', '#7a3b48', '#b2564a', '#e07b50', '#f3a96c', '#fcdaa4'],
+    haze: '#eeaa88',
+    planeDark: '#2a1d2b', planeMid: '#553543', planeRim: '#ffcf9a',
+    accent: '#ff4a3a', window: '#ffd9a0',
+    sunPos: [0.78, 0.56], night: 0,
+  },
+  {
+    name: '朝凪',
+    skyTop: '#7aa4c7', skyMid: '#e6c3c9', skyBot: '#fbe8d0', sun: '#fffaf0',
+    ramp: ['#56668a', '#8a8eb0', '#b8adc5', '#e1c6cf', '#f6dfd8', '#fff6ee'],
+    haze: '#f1dbd6',
+    planeDark: '#3a435e', planeMid: '#6a7795', planeRim: '#fff3e6',
+    accent: '#ff6b6b', window: '#f6f0ff',
+    sunPos: [0.12, 0.72], night: 0,
+  },
+  {
+    name: '白昼',
+    skyTop: '#2c6cb6', skyMid: '#66a4da', skyBot: '#c0e0f2', sun: '#ffffff',
+    ramp: ['#56718f', '#86a3bf', '#b4cbdf', '#d8e6f1', '#f0f6fb', '#ffffff'],
+    haze: '#cfe3f0',
+    planeDark: '#33414f', planeMid: '#8796a6', planeRim: '#ffffff',
+    accent: '#ff3b30', window: '#2a3644',
+    sunPos: [0.66, 0.90], night: 0,
+  },
+  {
+    name: '紅霞',
+    skyTop: '#2a1640', skyMid: '#7a2a5a', skyBot: '#e2535a', sun: '#ffe08a',
+    ramp: ['#2a1430', '#521f45', '#8a2d4f', '#c94653', '#f07a4f', '#ffc06a'],
+    haze: '#c84a5c',
+    planeDark: '#1a0a1a', planeMid: '#3d1a33', planeRim: '#ffb36b',
+    accent: '#ffe08a', window: '#ffcf7a',
+    sunPos: [0.55, 0.50], night: 0,
+  },
+  {
+    name: '月夜',
+    skyTop: '#090f2c', skyMid: '#18224c', skyBot: '#37407a', sun: '#f3efdc',
+    ramp: ['#0e1331', '#1c244e', '#2d396c', '#48558e', '#717eb3', '#b8c1e5'],
+    haze: '#2a3266',
+    planeDark: '#04071a', planeMid: '#161d3c', planeRim: '#c6d0ff',
+    accent: '#ff3b3b', window: '#ffd27a',
+    sunPos: [0.80, 0.80], night: 1,
+  },
+];
+
+let paletteIndex = 0;
+let fromPal = null;
+let fadeStart = -1e9;
+let paused = false;
+let clock = 0;
+let planeY = 0.6;
+let targetY = 0.6;
+let planeVel = 0;
+let pressAt = null;
+let sh;
+
+const VERT = `
+precision highp float;
+attribute vec3 aPosition;
+void main() {
+  gl_Position = vec4(aPosition.xy * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+
+const FRAG = `
+precision highp float;
+
+uniform vec2  uRes;
+uniform float uTime;
+uniform vec3  uPlane;    // x, y, 機首の傾き
+uniform vec3  uR0, uR1, uR2, uR3, uR4, uR5;
+uniform vec3  uSkyTop, uSkyMid, uSkyBot, uSun, uHaze;
+uniform vec3  uPlaneDark, uPlaneMid, uPlaneRim, uAccent, uWindow;
+uniform vec2  uSunPos;
+uniform float uNight;
+
+#define HORIZON 0.45
+
+float aspect;
+float px;
+
+// ---- noise ----------------------------------------------------
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise2(vec2 x) {
+  vec2 i = floor(x);
+  vec2 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x),
+             mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+const mat2 ROT2 = mat2(0.80, 0.60, -0.60, 0.80);
+
+float fbm(vec2 p, int oct) {
+  float s = 0.0, a = 0.5, w = 0.0;
+  for (int i = 0; i < 5; i++) {
+    if (i >= oct) break;
+    s += a * noise2(p);
+    w += a;
+    p = ROT2 * p * 2.03;
+    a *= 0.5;
+  }
+  return s / w;
+}
+
+// |2n-1| を重ねると、上が丸く谷が鋭い「積雲の頭」の輪郭になる
+float ridge(vec2 p, int oct) {
+  float s = 0.0, a = 0.5, w = 0.0;
+  for (int i = 0; i < 5; i++) {
+    if (i >= oct) break;
+    s += a * abs(noise2(p) * 2.0 - 1.0);
+    w += a;
+    p = p * 2.07 + vec2(1.7, 9.2);
+    a *= 0.5;
+  }
+  return s / w;
+}
+
+// 色の境目を揺らすためのノイズ（切り絵の縁）
+float jitter(vec2 p, float seed) {
+  return (noise2(p * 46.0 + seed) - 0.5) * 0.09 + (noise2(p * 12.0 - seed) - 0.5) * 0.08;
+}
+
+// 0..1 の値を 6 色のどれかに割り当てる（中間色は作らない）
+vec3 ramp(float v) {
+  float k = floor(clamp(v, 0.0, 0.9999) * 6.0);
+  vec3 c = uR0;
+  if (k > 0.5) c = uR1;
+  if (k > 1.5) c = uR2;
+  if (k > 2.5) c = uR3;
+  if (k > 3.5) c = uR4;
+  if (k > 4.5) c = uR5;
+  return c;
+}
+
+mat2 rot(float a) {
+  float c = cos(a), s = sin(a);
+  return mat2(c, s, -s, c);
+}
+
+// ---- 空 -------------------------------------------------------
+vec3 sky(vec2 p) {
+  vec2 sp = vec2(uSunPos.x * aspect, uSunPos.y);
+
+  // 空のグラデーションも 5 段に区切る
+  float s = clamp((p.y - HORIZON) / (1.0 - HORIZON), 0.0, 1.0);
+  s += jitter(p * vec2(0.4, 1.0), 3.0) * 0.7;
+  s = floor(clamp(s, 0.0, 0.999) * 5.0) / 4.0;
+  vec3 c = s < 0.5 ? mix(uSkyBot, uSkyMid, s * 2.0) : mix(uSkyMid, uSkyTop, s * 2.0 - 1.0);
+
+  // 星（夜の配色だけ）
+  if (uNight > 0.5) {
+    vec2 g = p * 90.0;
+    vec2 id = floor(g);
+    float h = hash12(id);
+    if (h > 0.985) {
+      vec2 o = vec2(hash12(id + 3.1), hash12(id + 7.7)) * 0.6 + 0.2;
+      float tw = 0.6 + 0.4 * sin(uTime * (1.0 + h * 3.0) + h * 50.0);
+      float st = smoothstep(0.09, 0.0, length(fract(g) - o)) * tw;
+      c = mix(c, uSun, st * smoothstep(HORIZON, HORIZON + 0.15, p.y));
+    }
+  }
+
+  // 高いところの筋雲
+  float ci = fbm(vec2((p.x + uTime * 0.006) * 1.4, p.y * 9.0) + 4.0, 4);
+  float band = smoothstep(0.62, 0.72, p.y) * (1.0 - smoothstep(0.9, 1.0, p.y));
+  float cm = step(0.62 - jitter(p, 5.0) * 0.5, ci) * band;
+  c = mix(c, mix(c, uR5, 0.6), cm * 0.55);
+
+  // 太陽（月）の光の輪：同心円も段々に
+  float d = length(p - sp);
+  float g = 0.05 / (d + 0.05) + jitter(p, 7.0) * 0.45;
+  float gq = floor(clamp(g, 0.0, 0.999) * 4.0) / 3.0;
+  c = mix(c, mix(uSkyBot, uSun, 0.65), gq * 0.6);
+
+  float R = 0.055;
+  c = mix(c, uSun, smoothstep(R + px, R - px, d));
+  return c;
+}
+
+// ---- 雲の層 ---------------------------------------------------
+// 丸いこぶを並べた輪郭：セルごとに大きさの違う円を置き、その上端の最大をとる
+float bumps(float x, float cell, float seed) {
+  float id = floor(x / cell);
+  float h = -1.0;
+  for (int i = -2; i <= 2; i++) {
+    float c = id + float(i);
+    float r1 = hash12(vec2(c, seed));
+    float r2 = hash12(vec2(c, seed + 17.0));
+    float cx = (c + 0.5 + (r1 - 0.5) * 0.8) * cell;
+    float rad = cell * mix(0.55, 1.15, r2);
+    float cy = (r1 * r2 - 0.25) * cell * 0.9;
+    float dx = x - cx;
+    h = max(h, cy + sqrt(max(rad * rad - dx * dx, 0.0)) * 0.75 - rad * 0.75);
+  }
+  return h;
+}
+
+float layerTop(float x, float base, float amp, float freq, float seed, float tower) {
+  float drift = uTime * 0.004;
+  if (tower > 0.5) {
+    // 遠くの入道雲：ところどころにだけ、高くそびえる
+    float m = smoothstep(0.5, 0.8, noise2(vec2(x * freq * 0.35, seed)));
+    float r = ridge(vec2(x * freq, seed + drift), 4);
+    return base + amp * pow(r, 1.4) * m + bumps(x, 0.03, seed) * 0.4 * m;
+  }
+  // 大きなこぶ + その上の小さなこぶ + ゆるいうねり
+  float cell = 0.55 / freq;
+  float t = bumps(x + drift, cell, seed) + bumps(x + drift * 1.7, cell * 0.38, seed + 5.0) * 0.55;
+  t += (noise2(vec2(x * freq * 0.4, seed + 3.0)) - 0.5) * amp * 0.9;
+  return base + t * (amp / (cell * 0.9));
+}
+
+void cloudLayer(inout vec3 col, vec2 p, float base, float amp, float freq,
+                float speed, float fog, float seed, float tower) {
+  float x = p.x + uTime * speed;
+  float top = layerTop(x, base, amp, freq, seed, tower);
+  top += (noise2(vec2(x * 90.0, p.y * 90.0) + seed) - 0.5) * 0.004; // ぎざぎざの縁
+  float d = top - p.y;
+  if (d < -px) return;
+  float a = smoothstep(-px, px, d);
+
+  // 輪郭の傾きから、太陽に向いた面を明るく
+  float e = 0.004;
+  float tl = layerTop(x - e, base, amp, freq, seed, tower);
+  float tr = layerTop(x + e, base, amp, freq, seed, tower);
+  vec2 n = normalize(vec2(-(tr - tl) / (2.0 * e), 1.0));
+  vec2 L = normalize(vec2(uSunPos.x * aspect, uSunPos.y) - vec2(p.x, top));
+  float lit = clamp(dot(n, L) * 0.7 + 0.3, 0.0, 1.0);
+
+  float rim = 1.0 - smoothstep(0.0, 0.015 + amp * 0.3, d);
+  float body = fbm(vec2(x * freq * 2.3, p.y * freq * 3.2) + seed * 1.7 + uTime * 0.01, 4);
+  float depth = smoothstep(0.0, amp * 1.7 + 0.04, d);
+
+  float v = 0.42 + 0.55 * rim * lit + (body - 0.5) * 0.95 - 0.38 * depth;
+  v += jitter(vec2(x, p.y), seed);
+  vec3 c = mix(ramp(v), uHaze, fog);
+  col = mix(col, c, a);
+}
+
+// ---- 飛行機 ---------------------------------------------------
+float sdCap(vec2 p, vec2 a, vec2 b, float ra, float rb) {
+  vec2 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+  return length(pa - ba * h) - mix(ra, rb, h);
+}
+
+void edge(vec2 p, vec2 a, vec2 b, inout float d, inout float s) {
+  vec2 e = b - a, w = p - a;
+  vec2 q = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+  d = min(d, dot(q, q));
+  bool c1 = p.y >= a.y, c2 = p.y < b.y, c3 = e.x * w.y > e.y * w.x;
+  if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s;
+}
+
+float sdQuad(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d4) {
+  float d = dot(p - a, p - a), s = 1.0;
+  edge(p, a, b, d, s);
+  edge(p, b, c, d, s);
+  edge(p, c, d4, d, s);
+  edge(p, d4, a, d, s);
+  return s * sqrt(d);
+}
+
+// 横から見た旅客機（機首が右）。全長およそ 1
+float planeSDF(vec2 q) {
+  float d = sdCap(q, vec2(-0.40, 0.0), vec2(0.36, 0.0), 0.050, 0.052);           // 胴体
+  d = min(d, sdCap(q, vec2(0.36, 0.0), vec2(0.47, -0.012), 0.052, 0.018));       // 機首
+  d = min(d, sdCap(q, vec2(-0.40, 0.0), vec2(-0.57, 0.034), 0.050, 0.010));      // 尾部
+  d = min(d, sdQuad(q, vec2(-0.34, 0.04), vec2(-0.52, 0.03), vec2(-0.61, 0.215), vec2(-0.54, 0.215))); // 垂直尾翼
+  d = min(d, sdQuad(q, vec2(-0.44, 0.03), vec2(-0.50, 0.018), vec2(-0.62, 0.05), vec2(-0.58, 0.058))); // 水平尾翼
+  d = min(d, sdQuad(q, vec2(0.12, -0.02), vec2(-0.02, -0.032), vec2(-0.26, -0.078), vec2(-0.21, -0.078))); // 主翼
+  d = min(d, sdCap(q, vec2(-0.03, -0.068), vec2(0.12, -0.062), 0.028, 0.033));   // エンジン
+  return d;
+}
+
+void drawPlane(inout vec3 col, vec2 p) {
+  vec2 pos = vec2(0.40 * aspect, uPlane.y);
+  float S = 0.36;
+  float pitch = uPlane.z;
+  vec2 q = rot(-pitch) * ((p - pos) / S);
+  float pxl = px / S;
+  float d = planeSDF(q);
+
+  // 航空灯：尾翼の赤い明滅、主翼端の白いストロボ
+  vec2 tailTip = rot(pitch) * vec2(-0.585, 0.215) * S + pos;
+  vec2 wingTip = rot(pitch) * vec2(-0.235, -0.078) * S + pos;
+  float beacon = pow(max(sin(uTime * 3.2), 0.0), 8.0);
+  float strobe = step(0.93, fract(uTime * 0.8));
+  vec3 glow = uAccent * beacon * (0.9 * smoothstep(0.012, 0.0, length(p - tailTip)) + 0.35 * exp(-pow(length(p - tailTip) / 0.025, 2.0)));
+  glow += vec3(1.0) * strobe * (smoothstep(0.010, 0.0, length(p - wingTip)) + 0.5 * exp(-pow(length(p - wingTip) / 0.03, 2.0)));
+
+  if (d < pxl * 2.0) {
+    float a = smoothstep(pxl, -pxl, d);
+    vec2 L = rot(-pitch) * normalize(vec2(uSunPos.x * aspect, uSunPos.y) - pos);
+    // 太陽の方へ少しずらした点が機体の外なら、そこは光の当たる縁
+    float litEdge = step(0.0, planeSDF(q + L * 0.016));
+    vec3 c = q.y < -0.024 ? uPlaneDark : uPlaneMid;
+    c = mix(c, uPlaneRim, litEdge);
+
+    // 客室の窓
+    if (abs(q.x) < 0.31 && abs(q.y - 0.012) < 0.012) {
+      float wx = mod(q.x + 0.31, 0.03) - 0.015;
+      float wd = length(vec2(wx, (q.y - 0.012) * 0.9)) - 0.0065;
+      c = mix(c, uWindow, smoothstep(pxl, -pxl, wd) * 0.9);
+    }
+    // 操縦席の窓
+    float ck = sdQuad(q, vec2(0.395, 0.016), vec2(0.385, 0.006), vec2(0.43, -0.004), vec2(0.445, 0.004));
+    c = mix(c, uPlaneDark, smoothstep(pxl, -pxl, ck));
+
+    col = mix(col, c, a);
+  }
+  col += glow;
+}
+
+// 飛行機雲：エンジンの後ろに伸び、遠いほど太く、ちぎれていく
+void contrail(inout vec3 col, vec2 p) {
+  vec2 pos = vec2(0.40 * aspect, uPlane.y);
+  float S = 0.36;
+  for (int k = 0; k < 2; k++) {
+    float fk = float(k);
+    vec2 ex = rot(uPlane.z) * (vec2(-0.05, -0.066 + fk * 0.03) * S) + pos;
+    float dist = ex.x - p.x;
+    if (dist < 0.0) continue;
+    float xa = p.x + uTime * 0.25;  // 空気に置いていかれる
+    float yc = ex.y + (noise2(vec2(xa * 3.0, fk * 5.0)) - 0.5) * dist * 0.06 + dist * 0.01;
+    float w = 0.004 + dist * 0.022;
+    float fade = 1.0 - smoothstep(0.2, 1.6, dist);
+    float cov = (1.0 - abs(p.y - yc) / w) * fade;
+    cov += (fbm(vec2(xa * 14.0, p.y * 40.0) + fk, 3) - 0.5) * smoothstep(0.0, 0.4, dist) * 1.2;
+    float m1 = step(0.12, cov);
+    float m2 = step(0.5, cov);
+    vec3 cc = mix(mix(uR5, uSkyBot, 0.35), mix(uR5, uSun, 0.6), m2);
+    col = mix(col, cc, m1 * (0.95 - fk * 0.35));
+  }
+}
+
+// 飛行機の高さを、ときどき横切っていくちぎれ雲
+void wisps(inout vec3 col, vec2 p) {
+  float x = p.x + uTime * 0.7;
+  // 横方向にまばらな「群れ」として現れる
+  float env = smoothstep(0.6, 0.85, noise2(vec2(x * 0.35, 2.0)));
+  if (env <= 0.0) return;
+  float band = exp(-pow((p.y - uPlane.y + 0.02) / 0.08, 2.0));
+  float dns = fbm(vec2(x * 3.0, p.y * 6.0) + 11.0, 5) * band;
+  float th = mix(1.0, 0.5, env) - jitter(vec2(x, p.y), 21.0);
+  float m1 = step(th, dns);
+  float m2 = step(th + 0.08, dns);
+  col = mix(col, mix(uR4, uR5, m2), m1 * 0.92);
+}
+
+void main() {
+  aspect = uRes.x / uRes.y;
+  px = 1.0 / uRes.y;
+  vec2 p = gl_FragCoord.xy / uRes.y;
+
+  vec3 col = sky(p);
+
+  // 奥から手前へ：入道雲 → 地平線の雲海 → … → 手前の大きな雲
+  cloudLayer(col, p, 0.40,  0.30,  0.9,  0.004, 0.32, 11.0, 1.0);
+  cloudLayer(col, p, 0.448, 0.020, 10.0, 0.010, 0.50, 23.0, 0.0);
+  cloudLayer(col, p, 0.428, 0.040, 6.0,  0.018, 0.38, 37.0, 0.0);
+  cloudLayer(col, p, 0.390, 0.065, 3.8,  0.032, 0.25, 41.0, 0.0);
+  cloudLayer(col, p, 0.325, 0.090, 2.6,  0.060, 0.12, 53.0, 0.0);
+  cloudLayer(col, p, 0.225, 0.120, 1.8,  0.110, 0.04, 67.0, 0.0);
+
+  contrail(col, p);
+  drawPlane(col, p);
+  wisps(col, p);
+
+  cloudLayer(col, p, 0.085, 0.140, 1.2,  0.230, 0.0,  79.0, 0.0);
+
+  // 紙の質感とビネット
+  col *= 0.965 + 0.035 * fbm(gl_FragCoord.xy * 0.35, 2);
+  col *= 0.97 + 0.03 * hash12(gl_FragCoord.xy);
+  vec2 q = gl_FragCoord.xy / uRes;
+  col *= 0.82 + 0.18 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.25);
+
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+// ---- 配色の補間 -------------------------------------------------
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+const lerpArr = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+
+function paletteValues(pal) {
+  return {
+    ramp: pal.ramp.map(hex),
+    skyTop: hex(pal.skyTop), skyMid: hex(pal.skyMid), skyBot: hex(pal.skyBot),
+    sun: hex(pal.sun), haze: hex(pal.haze),
+    planeDark: hex(pal.planeDark), planeMid: hex(pal.planeMid), planeRim: hex(pal.planeRim),
+    accent: hex(pal.accent), window: hex(pal.window),
+    sunPos: pal.sunPos.slice(), night: [pal.night],
+  };
+}
+
+function currentPalette() {
+  const to = paletteValues(PALETTES[paletteIndex]);
+  const t = constrain((millis() - fadeStart) / (FADE_SECONDS * 1000), 0, 1);
+  if (!fromPal || t >= 1) return to;
+  const e = t * t * (3 - 2 * t);
+  const out = {};
+  for (const k in to) {
+    out[k] = k === 'ramp'
+      ? to.ramp.map((c, i) => lerpArr(fromPal.ramp[i], c, e))
+      : lerpArr(fromPal[k], to[k], e);
+  }
+  return out;
+}
+
+function nextPalette() {
+  fromPal = currentPalette();
+  fadeStart = millis();
+  paletteIndex = (paletteIndex + 1) % PALETTES.length;
+}
+
+// ---- p5 ------------------------------------------------------
+function canvasSize() {
+  let w = windowWidth - 40;
+  let h = windowHeight - 40;
+  if (w / h > 16 / 9) w = (h * 16) / 9;
+  else h = (w * 9) / 16;
+  return [floor(w), floor(h)];
+}
+
+function setup() {
+  const [w, h] = canvasSize();
+  createCanvas(w, h, WEBGL);
+  noStroke();
+  sh = createShader(VERT, FRAG);
+}
+
+function draw() {
+  if (!paused) clock += (deltaTime / 1000) * FLIGHT_SPEED;
+
+  // 高度：マウスに少し遅れてついていき、上昇・下降で機首が傾く
+  const prev = planeY;
+  planeY += (targetY - planeY) * STEER_EASE;
+  planeVel = lerp(planeVel, (planeY - prev) * 60, 0.1);
+  const bob = sin(clock * 0.6) * 0.006;
+  const pitch = constrain(planeVel * 1.6, -0.18, 0.18) + sin(clock * 0.45) * 0.02;
+
+  const P = currentPalette();
+  shader(sh);
+  sh.setUniform('uRes', [width * pixelDensity(), height * pixelDensity()]);
+  sh.setUniform('uTime', clock);
+  sh.setUniform('uPlane', [0.4, planeY + bob, pitch]);
+  P.ramp.forEach((c, i) => sh.setUniform(`uR${i}`, c));
+  sh.setUniform('uSkyTop', P.skyTop);
+  sh.setUniform('uSkyMid', P.skyMid);
+  sh.setUniform('uSkyBot', P.skyBot);
+  sh.setUniform('uSun', P.sun);
+  sh.setUniform('uHaze', P.haze);
+  sh.setUniform('uPlaneDark', P.planeDark);
+  sh.setUniform('uPlaneMid', P.planeMid);
+  sh.setUniform('uPlaneRim', P.planeRim);
+  sh.setUniform('uAccent', P.accent);
+  sh.setUniform('uWindow', P.window);
+  sh.setUniform('uSunPos', P.sunPos);
+  sh.setUniform('uNight', P.night[0]);
+  rect(0, 0, width, height);
+}
+
+function mouseMoved() {
+  if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
+  targetY = map(mouseY, 0, height, 0.82, 0.5, true);
+}
+
+function mousePressed() {
+  pressAt = { x: mouseX, y: mouseY };
+}
+
+function mouseDragged() {
+  mouseMoved();
+}
+
+function mouseReleased() {
+  if (!pressAt) return;
+  const inside = mouseX >= 0 && mouseX <= width && mouseY >= 0 && mouseY <= height;
+  if (inside && dist(mouseX, mouseY, pressAt.x, pressAt.y) < 5) nextPalette();
+  pressAt = null;
+}
+
+function windowResized() {
+  const [w, h] = canvasSize();
+  resizeCanvas(w, h);
+}
+
+function keyPressed() {
+  if (key === 'p') nextPalette();
+  if (key === ' ') paused = !paused;
+
+  if (key === 's') {
+    saveGif(`mySketch-${round(new Date().getTime() / 100000)}`, 5);
+  }
+
+  if (key === 'c') {
+    saveCanvas(`mySketch-${round(new Date().getTime() / 100000)}`, 'jpeg');
+  }
+}
