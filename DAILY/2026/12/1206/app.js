@@ -5,8 +5,8 @@
 //  色は数色だけに絞り、色の境目をノイズで揺らして切り絵のような面にする。
 //
 //  操作
-//    マウスの上下 : 飛行機の高度を変える
-//    クリック / p : 配色の切り替え
+//    マウスの上下 / 上下ドラッグ : 飛行機の高度を変える
+//    クリック / タップ / p      : 配色の切り替え
 //    space       : 一時停止
 //    s           : GIF 保存（5 秒）
 //    c           : 画像保存
@@ -92,7 +92,8 @@ precision highp float;
 
 uniform vec2  uRes;
 uniform float uTime;
-uniform vec3  uPlane;    // x, y, 機首の傾き
+uniform vec3  uPlane;    // x（画面幅比）, y, 機首の傾き
+uniform float uPlaneS;   // 飛行機の大きさ
 uniform vec3  uR0, uR1, uR2, uR3, uR4, uR5;
 uniform vec3  uSkyTop, uSkyMid, uSkyBot, uSun, uHaze;
 uniform vec3  uPlaneDark, uPlaneMid, uPlaneRim, uAccent, uWindow;
@@ -305,8 +306,8 @@ float planeSDF(vec2 q) {
 }
 
 void drawPlane(inout vec3 col, vec2 p) {
-  vec2 pos = vec2(0.40 * aspect, uPlane.y);
-  float S = 0.36;
+  vec2 pos = vec2(uPlane.x * aspect, uPlane.y);
+  float S = uPlaneS;
   float pitch = uPlane.z;
   vec2 q = rot(-pitch) * ((p - pos) / S);
   float pxl = px / S;
@@ -345,8 +346,8 @@ void drawPlane(inout vec3 col, vec2 p) {
 
 // 飛行機雲：エンジンの後ろに伸び、遠いほど太く、ちぎれていく
 void contrail(inout vec3 col, vec2 p) {
-  vec2 pos = vec2(0.40 * aspect, uPlane.y);
-  float S = 0.36;
+  vec2 pos = vec2(uPlane.x * aspect, uPlane.y);
+  float S = uPlaneS;
   for (int k = 0; k < 2; k++) {
     float fk = float(k);
     vec2 ex = rot(uPlane.z) * (vec2(-0.05, -0.066 + fk * 0.03) * S) + pos;
@@ -447,6 +448,10 @@ function nextPalette() {
 
 // ---- p5 ------------------------------------------------------
 function canvasSize() {
+  // スマホなどの縦長画面は全面に、横長の画面は 16:9 で収める
+  if (windowHeight > windowWidth || windowWidth < 700 || windowHeight < 500) {
+    return [windowWidth, windowHeight];
+  }
   let w = windowWidth - 40;
   let h = windowHeight - 40;
   if (w / h > 16 / 9) w = (h * 16) / 9;
@@ -454,10 +459,19 @@ function canvasSize() {
   return [floor(w), floor(h)];
 }
 
+// 画面の縦横比に合わせて、飛行機の位置と大きさを決める
+function planeLayout() {
+  const aspect = width / height;
+  const k = constrain((aspect - 0.6) / (1.5 - 0.6), 0, 1);
+  return { x: lerp(0.56, 0.4, k), s: min(0.36, 0.68 * aspect) };
+}
+
 function setup() {
   const [w, h] = canvasSize();
   createCanvas(w, h, WEBGL);
+  pixelDensity(min(2, displayDensity())); // 高精細なスマホで重くなりすぎないように
   noStroke();
+  showHint();
   sh = createShader(VERT, FRAG);
 }
 
@@ -475,7 +489,9 @@ function draw() {
   shader(sh);
   sh.setUniform('uRes', [width * pixelDensity(), height * pixelDensity()]);
   sh.setUniform('uTime', clock);
-  sh.setUniform('uPlane', [0.4, planeY + bob, pitch]);
+  const PL = planeLayout();
+  sh.setUniform('uPlane', [PL.x, planeY + bob, pitch]);
+  sh.setUniform('uPlaneS', PL.s);
   P.ramp.forEach((c, i) => sh.setUniform(`uR${i}`, c));
   sh.setUniform('uSkyTop', P.skyTop);
   sh.setUniform('uSkyMid', P.skyMid);
@@ -510,6 +526,39 @@ function mouseReleased() {
   const inside = mouseX >= 0 && mouseX <= width && mouseY >= 0 && mouseY <= height;
   if (inside && dist(mouseX, mouseY, pressAt.x, pressAt.y) < 5) nextPalette();
   pressAt = null;
+}
+
+// ---- タッチ操作（スマホ）---------------------------------------
+let touchFrom = null;
+
+function touchStarted() {
+  if (!touches.length) return;
+  touchFrom = { x: touches[0].x, y: touches[0].y, moved: false };
+  return false;
+}
+
+function touchMoved() {
+  if (!touches.length || !touchFrom) return false;
+  const t = touches[0];
+  if (dist(t.x, t.y, touchFrom.x, touchFrom.y) > 8) touchFrom.moved = true;
+  targetY = map(t.y, 0, height, 0.82, 0.5, true);
+  return false;
+}
+
+function touchEnded() {
+  if (touchFrom && !touchFrom.moved) nextPalette();
+  touchFrom = null;
+  return false;
+}
+
+// 最初の数秒だけ操作のヒントを出す
+function showHint() {
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const el = document.createElement('div');
+  el.className = 'hint';
+  el.textContent = touch ? 'タップで配色 ・ 上下ドラッグで高度' : 'クリックで配色 ・ マウスの上下で高度';
+  document.body.appendChild(el);
+  setTimeout(() => el.classList.add('gone'), 4000);
 }
 
 function windowResized() {
