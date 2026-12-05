@@ -24,8 +24,8 @@ const PALETTES = [
   {
     name: '夕凪',
     skyTop: '#33407e', skyMid: '#c4676d', skyBot: '#f5b47c', sun: '#fff2cc',
-    ramp: ['#4a2a3d', '#7a3b48', '#b2564a', '#e07b50', '#f3a96c', '#fcdaa4'],
-    haze: '#eeaa88',
+    ramp: ['#9a7a92', '#c49aa3', '#e2b8ad', '#f4d2bb', '#fde6d1', '#fff8ee'],
+    haze: '#f7cdb4',
     planeDark: '#2a1d2b', planeMid: '#553543', planeRim: '#ffcf9a',
     accent: '#ff4a3a', window: '#ffd9a0',
     sunPos: [0.78, 0.56], night: 0,
@@ -33,8 +33,8 @@ const PALETTES = [
   {
     name: '朝凪',
     skyTop: '#7aa4c7', skyMid: '#e6c3c9', skyBot: '#fbe8d0', sun: '#fffaf0',
-    ramp: ['#56668a', '#8a8eb0', '#b8adc5', '#e1c6cf', '#f6dfd8', '#fff6ee'],
-    haze: '#f1dbd6',
+    ramp: ['#a3abc8', '#c2c5dc', '#dcd9e8', '#eee8f0', '#f9f4f3', '#ffffff'],
+    haze: '#f6e6e4',
     planeDark: '#3a435e', planeMid: '#6a7795', planeRim: '#fff3e6',
     accent: '#ff6b6b', window: '#f6f0ff',
     sunPos: [0.12, 0.72], night: 0,
@@ -42,8 +42,8 @@ const PALETTES = [
   {
     name: '白昼',
     skyTop: '#2c6cb6', skyMid: '#66a4da', skyBot: '#c0e0f2', sun: '#ffffff',
-    ramp: ['#56718f', '#86a3bf', '#b4cbdf', '#d8e6f1', '#f0f6fb', '#ffffff'],
-    haze: '#cfe3f0',
+    ramp: ['#a4b7cb', '#c0cede', '#d9e3ed', '#eaf1f6', '#f6f9fc', '#ffffff'],
+    haze: '#e2eef6',
     planeDark: '#33414f', planeMid: '#8796a6', planeRim: '#ffffff',
     accent: '#ff3b30', window: '#2a3644',
     sunPos: [0.66, 0.90], night: 0,
@@ -51,8 +51,8 @@ const PALETTES = [
   {
     name: '紅霞',
     skyTop: '#2a1640', skyMid: '#7a2a5a', skyBot: '#e2535a', sun: '#ffe08a',
-    ramp: ['#2a1430', '#521f45', '#8a2d4f', '#c94653', '#f07a4f', '#ffc06a'],
-    haze: '#c84a5c',
+    ramp: ['#9a5c78', '#c07c88', '#de9e96', '#f3bfa4', '#ffdcbc', '#fff2e2'],
+    haze: '#f0a08e',
     planeDark: '#1a0a1a', planeMid: '#3d1a33', planeRim: '#ffb36b',
     accent: '#ffe08a', window: '#ffcf7a',
     sunPos: [0.55, 0.50], night: 0,
@@ -60,8 +60,8 @@ const PALETTES = [
   {
     name: '月夜',
     skyTop: '#090f2c', skyMid: '#18224c', skyBot: '#37407a', sun: '#f3efdc',
-    ramp: ['#0e1331', '#1c244e', '#2d396c', '#48558e', '#717eb3', '#b8c1e5'],
-    haze: '#2a3266',
+    ramp: ['#3e4878', '#58639a', '#7884b8', '#9ba6d0', '#c0c9e8', '#e8edff'],
+    haze: '#5a6496',
     planeDark: '#04071a', planeMid: '#161d3c', planeRim: '#c6d0ff',
     accent: '#ff3b3b', window: '#ffd27a',
     sunPos: [0.80, 0.80], night: 1,
@@ -187,10 +187,9 @@ float starLayer(vec2 p, float scale, float thr, float size, float seed) {
 vec3 sky(vec2 p) {
   vec2 sp = vec2(uSunPos.x * aspect, uSunPos.y);
 
-  // 空のグラデーションは 6 段。ほぼ水平な帯にして、雲に見えないように
+  // 空はなめらかなグラデーション
   float s = clamp((p.y - HORIZON) / (1.0 - HORIZON), 0.0, 1.0);
-  s += (noise2(vec2(p.x * 2.5, p.y * 1.5) + 3.0) - 0.5) * 0.05 + (noise2(p * 40.0) - 0.5) * 0.012;
-  s = floor(clamp(s, 0.0, 0.999) * 6.0) / 5.0;
+  s = pow(s, 0.8);
   vec3 c = s < 0.5 ? mix(uSkyBot, uSkyMid, s * 2.0) : mix(uSkyMid, uSkyTop, s * 2.0 - 1.0);
 
   if (uNight > 0.5) {
@@ -204,8 +203,7 @@ vec3 sky(vec2 p) {
     float lane = fbm(p * 9.0 + 8.0, 4);
     float mw = band * (0.55 + (dust - 0.5) * 1.6) - smoothstep(0.55, 0.75, lane) * band * 0.3;
     mw += (noise2(p * 50.0) - 0.5) * 0.06;
-    c = mix(c, mix(uSkyMid, uR4, 0.35), step(0.30, mw) * 0.5 * fade);
-    c = mix(c, mix(uSkyMid, uR5, 0.45), step(0.55, mw) * 0.45 * fade);
+    c = mix(c, mix(c, uR5, 0.35), smoothstep(0.25, 0.7, mw) * 0.6 * fade);
 
     // 星：明るい星 / ふつうの星 / かすかな星。天の川の中は多めに
     float st = starLayer(p, 55.0, 0.965, 0.10, 1.0) * 1.2
@@ -232,11 +230,7 @@ vec3 sky(vec2 p) {
     }
   }
 
-  // 太陽（月）の光の輪：同心円も段々に
   float d = length(p - sp);
-  float g = 0.05 / (d + 0.05) + (noise2(p * 30.0) - 0.5) * 0.03;
-  float gq = floor(clamp(g, 0.0, 0.999) * 4.0) / 3.0;
-  c = mix(c, mix(uSkyBot, uSun, 0.65), gq * (uNight > 0.5 ? 0.35 : 0.6));
 
   float R = 0.055;
   vec3 disc = uSun;
@@ -305,8 +299,11 @@ void cloudLayer(inout vec3 col, vec2 p, float base, float amp, float freq,
   float body = fbm(vec2(x * freq * 2.3, p.y * freq * 3.2) + seed * 1.7 + uTime * 0.01, 4);
   float depth = smoothstep(0.0, amp * 1.7 + 0.04, d);
 
-  float v = 0.42 + 0.55 * rim * lit + (body - 0.5) * 0.95 - 0.38 * depth;
-  v += jitter(vec2(x, p.y), seed);
+  // 基本は明るく、影は輪郭の下にやわらかく入るだけ
+  float edgeHi = 1.0 - smoothstep(0.0, 0.004 + amp * 0.07, d);   // こぶの上端の明るい縁
+  float v = 0.58 + 0.42 * rim * lit + 0.2 * edgeHi * lit + (body - 0.5) * 0.5
+          - 0.46 * depth * (1.0 - 0.35 * lit);
+  v += jitter(vec2(x, p.y), seed) * 0.8;
   vec3 c = mix(ramp(v), uHaze, fog);
   col = mix(col, c, a);
 }
@@ -413,10 +410,11 @@ void contrail(inout vec3 col, vec2 p) {
 void wisps(inout vec3 col, vec2 p, float yOff, float width, float speed, float seed, float amount) {
   float x = p.x + uTime * speed;
   // 横方向にまばらな「群れ」として現れる
-  float env = smoothstep(0.42, 0.72, noise2(vec2(x * 0.45, seed)));
+  float env = smoothstep(0.45, 0.75, noise2(vec2(x * 0.45, seed)));
   if (env <= 0.0) return;
   float band = exp(-pow((p.y - uPlane.y - yOff) / width, 2.0));
-  float dns = fbm(vec2(x * 3.0, p.y * 6.0) + seed * 3.7, 5) * band;
+  // 横に引き伸ばした、細い筋状のちぎれ雲
+  float dns = fbm(vec2(x * 2.4, p.y * 14.0) + seed * 3.7, 5) * band;
   float th = mix(1.0, 0.5, env) - jitter(vec2(x, p.y), seed + 21.0);
   float m1 = step(th, dns);
   float m2 = step(th + 0.08, dns);
@@ -431,15 +429,21 @@ void main() {
   vec3 col = sky(p);
 
   // 奥から手前へ：地平線の雲海 → … → 手前の大きな雲
-  cloudLayer(col, p, 0.448, 0.020, 10.0, 0.010, 0.50, 23.0, 0.0);
-  cloudLayer(col, p, 0.428, 0.040, 6.0,  0.018, 0.38, 37.0, 0.0);
-  cloudLayer(col, p, 0.390, 0.065, 3.8,  0.032, 0.25, 41.0, 0.0);
-  cloudLayer(col, p, 0.325, 0.090, 2.6,  0.060, 0.12, 53.0, 0.0);
-  cloudLayer(col, p, 0.225, 0.120, 1.8,  0.110, 0.04, 67.0, 0.0);
+  // 地平線に近いほど、こぶは小さく平らに、霞に溶ける
+  cloudLayer(col, p, 0.452, 0.008, 22.0, 0.006, 0.75, 17.0, 0.0);
+  cloudLayer(col, p, 0.446, 0.016, 13.0, 0.009, 0.60, 23.0, 0.0);
+  cloudLayer(col, p, 0.432, 0.030, 8.0,  0.015, 0.45, 37.0, 0.0);
+  cloudLayer(col, p, 0.405, 0.050, 5.0,  0.026, 0.30, 41.0, 0.0);
+  cloudLayer(col, p, 0.355, 0.075, 3.2,  0.045, 0.16, 53.0, 0.0);
+  cloudLayer(col, p, 0.275, 0.105, 2.2,  0.080, 0.06, 59.0, 0.0);
+  cloudLayer(col, p, 0.170, 0.130, 1.6,  0.140, 0.0,  67.0, 0.0);
+  // 地平線のあたりにかかる霞
+  float hz = smoothstep(HORIZON - 0.12, HORIZON, p.y) * (1.0 - smoothstep(HORIZON, HORIZON + 0.06, p.y));
+  col = mix(col, uHaze, hz * 0.45);
 
   // 飛行機の後ろを流れる雲（機体には被らない）
-  wisps(col, p, 0.03, 0.09, 0.45, 2.0, 0.9);
-  wisps(col, p, -0.02, 0.07, 0.60, 6.0, 0.95);
+  wisps(col, p, 0.035, 0.05, 0.45, 2.0, 0.55);
+  wisps(col, p, -0.015, 0.04, 0.60, 6.0, 0.7);
   contrail(col, p);
   drawPlane(col, p);
   // 手前を流れる雲は、機体より下の高さだけ
@@ -448,11 +452,12 @@ void main() {
   wisps(fgw, p, -uPlaneS * 0.48, 0.035, 1.1, 9.0, 0.95);
   col = mix(col, fgw, below);
 
-  cloudLayer(col, p, 0.085, 0.140, 1.2,  0.230, 0.0,  79.0, 0.0);
+  cloudLayer(col, p, 0.060, 0.140, 1.15, 0.240, 0.0,  79.0, 0.0);
 
   // 紙の質感とビネット
   col *= 0.965 + 0.035 * fbm(gl_FragCoord.xy * 0.35, 2);
   col *= 0.97 + 0.03 * hash12(gl_FragCoord.xy);
+  col += (hash12(gl_FragCoord.xy + 7.0) - 0.5) / 255.0; // グラデーションの縞を防ぐ
   vec2 q = gl_FragCoord.xy / uRes;
   col *= 0.82 + 0.18 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.25);
 
