@@ -170,42 +170,84 @@ mat2 rot(float a) {
 }
 
 // ---- 空 -------------------------------------------------------
+// 星ひと層ぶん：セルごとに 1 つ、明るさと大きさの違う点を置く
+float starLayer(vec2 p, float scale, float thr, float size, float seed) {
+  vec2 g = p * scale;
+  vec2 id = floor(g);
+  float h = hash12(id + seed);
+  if (h < thr) return 0.0;
+  float b = (h - thr) / (1.0 - thr);
+  vec2 o = vec2(hash12(id + seed + 3.1), hash12(id + seed + 7.7)) * 0.7 + 0.15;
+  float d = length(fract(g) - o) / scale;
+  float rad = max(size * (0.4 + 0.6 * b) / scale, px * 0.7);
+  float tw = 0.65 + 0.35 * sin(uTime * (0.8 + h * 3.0) + h * 80.0);
+  return smoothstep(rad + px, rad - px * 0.5, d) * (0.35 + 0.65 * b) * tw;
+}
+
 vec3 sky(vec2 p) {
   vec2 sp = vec2(uSunPos.x * aspect, uSunPos.y);
 
-  // 空のグラデーションも 5 段に区切る
+  // 空のグラデーションは 6 段。ほぼ水平な帯にして、雲に見えないように
   float s = clamp((p.y - HORIZON) / (1.0 - HORIZON), 0.0, 1.0);
-  s += jitter(p * vec2(0.4, 1.0), 3.0) * 0.7;
-  s = floor(clamp(s, 0.0, 0.999) * 5.0) / 4.0;
+  s += (noise2(vec2(p.x * 2.5, p.y * 1.5) + 3.0) - 0.5) * 0.05 + (noise2(p * 40.0) - 0.5) * 0.012;
+  s = floor(clamp(s, 0.0, 0.999) * 6.0) / 5.0;
   vec3 c = s < 0.5 ? mix(uSkyBot, uSkyMid, s * 2.0) : mix(uSkyMid, uSkyTop, s * 2.0 - 1.0);
 
-  // 星（夜の配色だけ）
   if (uNight > 0.5) {
-    vec2 g = p * 90.0;
-    vec2 id = floor(g);
-    float h = hash12(id);
-    if (h > 0.985) {
-      vec2 o = vec2(hash12(id + 3.1), hash12(id + 7.7)) * 0.6 + 0.2;
-      float tw = 0.6 + 0.4 * sin(uTime * (1.0 + h * 3.0) + h * 50.0);
-      float st = smoothstep(0.09, 0.0, length(fract(g) - o)) * tw;
-      c = mix(c, uSun, st * smoothstep(HORIZON, HORIZON + 0.15, p.y));
+    float fade = smoothstep(HORIZON + 0.01, HORIZON + 0.22, p.y);
+
+    // 天の川：斜めの帯に、もやと暗い筋
+    vec2 mc = p - vec2(0.5 * aspect, 0.75);
+    float across = dot(mc, normalize(vec2(-0.55, 1.0)));
+    float band = exp(-pow(across / 0.16, 2.0));
+    float dust = fbm(p * 5.0 + 2.0, 5);
+    float lane = fbm(p * 9.0 + 8.0, 4);
+    float mw = band * (0.55 + (dust - 0.5) * 1.6) - smoothstep(0.55, 0.75, lane) * band * 0.3;
+    mw += (noise2(p * 50.0) - 0.5) * 0.06;
+    c = mix(c, mix(uSkyMid, uR4, 0.35), step(0.30, mw) * 0.5 * fade);
+    c = mix(c, mix(uSkyMid, uR5, 0.45), step(0.55, mw) * 0.45 * fade);
+
+    // 星：明るい星 / ふつうの星 / かすかな星。天の川の中は多めに
+    float st = starLayer(p, 55.0, 0.965, 0.10, 1.0) * 1.2
+             + starLayer(p, 120.0, 0.93 - band * 0.05, 0.09, 2.0)
+             + starLayer(p, 240.0, 0.90 - band * 0.12, 0.10, 3.0) * 0.45;
+    vec3 sc = mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.9, 0.75), hash12(floor(p * 120.0)));
+    c = mix(c, sc, clamp(st, 0.0, 1.0) * fade);
+
+    // 流れ星：数秒に一度、斜めにすっと
+    float per = 6.5;
+    float k = floor(uTime / per);
+    float lt = uTime - k * per;
+    if (lt < 0.9) {
+      vec2 st0 = vec2((0.15 + 0.7 * hash12(vec2(k, 1.0))) * aspect, 0.72 + 0.22 * hash12(vec2(k, 2.0)));
+      vec2 dir = normalize(vec2(-0.8 - 0.4 * hash12(vec2(k, 3.0)), -0.45));
+      vec2 head = st0 + dir * lt * 0.55;
+      vec2 pa = p - head;
+      float along = dot(pa, -dir);
+      float side = abs(dot(pa, vec2(-dir.y, dir.x)));
+      float len = 0.12 * min(lt * 4.0, 1.0);
+      float tail = step(0.0, along) * step(along, len) * (1.0 - along / len);
+      float life = sin(lt / 0.9 * 3.14159);
+      c = mix(c, uSun, smoothstep(px * 1.5, 0.0, side) * tail * life);
     }
   }
 
-  // 高いところの筋雲
-  float ci = fbm(vec2((p.x + uTime * 0.006) * 1.4, p.y * 9.0) + 4.0, 4);
-  float band = smoothstep(0.62, 0.72, p.y) * (1.0 - smoothstep(0.9, 1.0, p.y));
-  float cm = step(0.62 - jitter(p, 5.0) * 0.5, ci) * band;
-  c = mix(c, mix(c, uR5, 0.6), cm * 0.55);
-
   // 太陽（月）の光の輪：同心円も段々に
   float d = length(p - sp);
-  float g = 0.05 / (d + 0.05) + jitter(p, 7.0) * 0.45;
+  float g = 0.05 / (d + 0.05) + (noise2(p * 30.0) - 0.5) * 0.03;
   float gq = floor(clamp(g, 0.0, 0.999) * 4.0) / 3.0;
-  c = mix(c, mix(uSkyBot, uSun, 0.65), gq * 0.6);
+  c = mix(c, mix(uSkyBot, uSun, 0.65), gq * (uNight > 0.5 ? 0.35 : 0.6));
 
   float R = 0.055;
-  c = mix(c, uSun, smoothstep(R + px, R - px, d));
+  vec3 disc = uSun;
+  if (uNight > 0.5) {
+    // 月の模様（海とクレーター）も 2 段で
+    vec2 lp = (p - sp) / R;
+    float m = fbm(lp * 1.6 + 4.0, 4);
+    disc = mix(uSun, uSun * vec3(0.78, 0.8, 0.86), step(0.56, m));
+    disc = mix(disc, uSun * vec3(0.7, 0.72, 0.8), step(0.66, m));
+  }
+  c = mix(c, disc, smoothstep(R + px, R - px, d));
   return c;
 }
 
@@ -366,18 +408,19 @@ void contrail(inout vec3 col, vec2 p) {
   }
 }
 
-// 飛行機の高さを、ときどき横切っていくちぎれ雲
-void wisps(inout vec3 col, vec2 p) {
-  float x = p.x + uTime * 0.7;
+// 飛行機のまわりを横切るちぎれ雲
+// yOff: 飛行機からの高さのずれ / speed: 流れる速さ / seed: 形の種
+void wisps(inout vec3 col, vec2 p, float yOff, float width, float speed, float seed, float amount) {
+  float x = p.x + uTime * speed;
   // 横方向にまばらな「群れ」として現れる
-  float env = smoothstep(0.6, 0.85, noise2(vec2(x * 0.35, 2.0)));
+  float env = smoothstep(0.42, 0.72, noise2(vec2(x * 0.45, seed)));
   if (env <= 0.0) return;
-  float band = exp(-pow((p.y - uPlane.y + 0.02) / 0.08, 2.0));
-  float dns = fbm(vec2(x * 3.0, p.y * 6.0) + 11.0, 5) * band;
-  float th = mix(1.0, 0.5, env) - jitter(vec2(x, p.y), 21.0);
+  float band = exp(-pow((p.y - uPlane.y - yOff) / width, 2.0));
+  float dns = fbm(vec2(x * 3.0, p.y * 6.0) + seed * 3.7, 5) * band;
+  float th = mix(1.0, 0.5, env) - jitter(vec2(x, p.y), seed + 21.0);
   float m1 = step(th, dns);
   float m2 = step(th + 0.08, dns);
-  col = mix(col, mix(uR4, uR5, m2), m1 * 0.92);
+  col = mix(col, mix(uR4, uR5, m2), m1 * amount);
 }
 
 void main() {
@@ -387,17 +430,23 @@ void main() {
 
   vec3 col = sky(p);
 
-  // 奥から手前へ：入道雲 → 地平線の雲海 → … → 手前の大きな雲
-  cloudLayer(col, p, 0.40,  0.30,  0.9,  0.004, 0.32, 11.0, 1.0);
+  // 奥から手前へ：地平線の雲海 → … → 手前の大きな雲
   cloudLayer(col, p, 0.448, 0.020, 10.0, 0.010, 0.50, 23.0, 0.0);
   cloudLayer(col, p, 0.428, 0.040, 6.0,  0.018, 0.38, 37.0, 0.0);
   cloudLayer(col, p, 0.390, 0.065, 3.8,  0.032, 0.25, 41.0, 0.0);
   cloudLayer(col, p, 0.325, 0.090, 2.6,  0.060, 0.12, 53.0, 0.0);
   cloudLayer(col, p, 0.225, 0.120, 1.8,  0.110, 0.04, 67.0, 0.0);
 
+  // 飛行機の後ろを流れる雲（機体には被らない）
+  wisps(col, p, 0.03, 0.09, 0.45, 2.0, 0.9);
+  wisps(col, p, -0.02, 0.07, 0.60, 6.0, 0.95);
   contrail(col, p);
   drawPlane(col, p);
-  wisps(col, p);
+  // 手前を流れる雲は、機体より下の高さだけ
+  float below = 1.0 - smoothstep(uPlane.y - uPlaneS * 0.30, uPlane.y - uPlaneS * 0.18, p.y);
+  vec3 fgw = col;
+  wisps(fgw, p, -uPlaneS * 0.48, 0.035, 1.1, 9.0, 0.95);
+  col = mix(col, fgw, below);
 
   cloudLayer(col, p, 0.085, 0.140, 1.2,  0.230, 0.0,  79.0, 0.0);
 
