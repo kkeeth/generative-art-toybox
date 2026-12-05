@@ -1,29 +1,88 @@
 // ---------------------------------------------------------------
 //  sea of clouds
 //  雲の上から見下ろす雲海。GLSL のレイマーチングで雲を「体積」として描く。
-//  太陽の光が雲の中を通り抜け、散乱し、弱まっていく様子を一画素ずつ計算する。
+//  雲は大小の「粒」の集まり。密なところは大きな塊に、薄いところはちぎれ雲に。
 //  ときどき雲が切れて、その遥か下に海がのぞく。
+//  時刻を動かすと、朝焼け・昼・夕焼け・夜（月と星）と空が移ろう。
 //
 //  操作
-//    ドラッグ : 太陽を動かす（左右 = 方位 / 上下 = 高度）
-//    q       : 画質切り替え（重いときは低画質に）
-//    s       : GIF 保存（5 秒）
-//    c       : 画像保存
+//    ゲージ     : 時刻を変える（▶ で時間が流れる）
+//    クリック   : 空の配色を切り替える
+//    横ドラッグ : 太陽・月の方角をずらす
+//    t         : 時間の再生 / 停止
+//    p         : 配色の切り替え
+//    q         : 画質切り替え（重いときは低画質に）
+//    s         : GIF 保存（5 秒）
+//    c         : 画像保存
 // ---------------------------------------------------------------
 
 // ---- 調整つまみ -------------------------------------------------
-let SUN_AZIMUTH   = 0.38;  // 太陽の方位（0 = 正面、+ で右）
-let SUN_ELEVATION = 0.16;  // 太陽の高度（ラジアン。0.1 前後で朝焼け、0.8 で真昼）
-let COVERAGE      = 0.66;  // 雲の量。下げると切れ間（海）が増える
+let START_HOUR    = 6.5;   // 起動時の時刻（0〜24）
+let DAY_SECONDS   = 120;   // ▶ 再生時、一日が何秒で巡るか
+let COVERAGE      = 0.66;  // 雲の量。下げると粒がまばらになり、海が見えやすくなる
 let FLIGHT_SPEED  = 0.9;   // 雲の上を進む速さ
 let RES_SCALES    = [0.5, 0.75, 1.0]; // q で巡回する内部解像度
 // ----------------------------------------------------------------
 
+// ---- 空の配色 ---------------------------------------------------
+// 各テーマは 5 つの場面（夜 / 薄明 / 日の出・日の入り / 昼 / 黄昏）の
+// 天頂色 z と地平線色 h を持つ（リニア値）。tint は太陽光の色味。
+const THEMES = [
+  {
+    name: '澄明',
+    tint: [1.0, 1.0, 1.0],
+    night:    { z: [0.003, 0.007, 0.022], h: [0.012, 0.020, 0.045] },
+    twilight: { z: [0.030, 0.060, 0.180], h: [0.450, 0.320, 0.360] },
+    golden:   { z: [0.090, 0.190, 0.460], h: [0.980, 0.640, 0.420] },
+    day:      { z: [0.110, 0.280, 0.700], h: [0.660, 0.800, 0.960] },
+    dusk:     { z: [0.050, 0.060, 0.220], h: [0.800, 0.300, 0.220] },
+  },
+  {
+    name: '茜',
+    tint: [1.0, 0.86, 0.72],
+    night:    { z: [0.006, 0.005, 0.020], h: [0.030, 0.015, 0.030] },
+    twilight: { z: [0.080, 0.050, 0.180], h: [0.850, 0.350, 0.220] },
+    golden:   { z: [0.180, 0.140, 0.320], h: [1.000, 0.450, 0.150] },
+    day:      { z: [0.140, 0.260, 0.550], h: [0.950, 0.800, 0.620] },
+    dusk:     { z: [0.140, 0.040, 0.160], h: [0.950, 0.220, 0.100] },
+  },
+  {
+    name: '薄紅',
+    tint: [1.0, 0.9, 0.95],
+    night:    { z: [0.012, 0.008, 0.035], h: [0.050, 0.030, 0.070] },
+    twilight: { z: [0.120, 0.100, 0.300], h: [0.900, 0.550, 0.650] },
+    golden:   { z: [0.250, 0.220, 0.500], h: [1.000, 0.700, 0.650] },
+    day:      { z: [0.300, 0.420, 0.800], h: [0.920, 0.820, 0.900] },
+    dusk:     { z: [0.220, 0.120, 0.380], h: [0.950, 0.500, 0.600] },
+  },
+  {
+    name: '蒼',
+    tint: [0.88, 0.98, 1.0],
+    night:    { z: [0.000, 0.012, 0.022], h: [0.010, 0.040, 0.050] },
+    twilight: { z: [0.020, 0.080, 0.160], h: [0.300, 0.500, 0.550] },
+    golden:   { z: [0.050, 0.180, 0.350], h: [0.850, 0.750, 0.550] },
+    day:      { z: [0.040, 0.300, 0.550], h: [0.600, 0.880, 0.920] },
+    dusk:     { z: [0.030, 0.080, 0.200], h: [0.550, 0.400, 0.450] },
+  },
+];
+
+// 一日のどの時刻にどの場面の色になるか
+const TIMELINE = [
+  [0.0, 'night'], [4.6, 'night'], [5.4, 'twilight'], [6.3, 'golden'],
+  [8.3, 'day'], [16.2, 'day'], [17.7, 'golden'], [18.4, 'dusk'],
+  [19.3, 'twilight'], [20.4, 'night'], [24.0, 'night'],
+];
+
 let gfx;
 let cloudShader;
 let resIndex = 0;
-let sun = { az: SUN_AZIMUTH, el: SUN_ELEVATION };
+let hour = START_HOUR;
+let themeIndex = 0;
+let playing = false;
+let azOffset = 0;
 let dragFrom = null;
+let cnv;
+let ui = {};
 
 const VERT = `
 precision highp float;
@@ -39,7 +98,17 @@ precision highp float;
 
 uniform vec2  uRes;
 uniform float uTime;
-uniform vec2  uSun;      // x = 方位, y = 高度
+uniform vec3  uLightDir;   // 雲を照らす光源（昼は太陽、夜は月）
+uniform vec3  uLightCol;
+uniform vec3  uSunDir;
+uniform vec3  uSunDiscCol;
+uniform vec3  uMoonDir;
+uniform float uMoonVis;
+uniform vec3  uZenith;
+uniform vec3  uHorizon;
+uniform float uWarm;       // 太陽側の地平線の暖かさ
+uniform float uStars;      // 星の見え方
+uniform float uExposure;
 uniform float uCoverage;
 uniform float uSpeed;
 
@@ -49,11 +118,10 @@ uniform float uSpeed;
 #define MAX_DIST  170.0
 #define EXTINCTION  3.2
 
-vec3 sunDir;
-vec3 sunCol;
+vec3 sunDir;      // = 光源の方向
+vec3 sunCol;      // = 光源の色
 vec3 skyZenith;
 vec3 skyHorizon;
-float dayK;
 
 // ---- noise ----------------------------------------------------
 float hash13(vec3 p3) {
@@ -116,38 +184,88 @@ float fbm2(vec2 p, int oct) {
 }
 
 // ---- 雲のかたち -----------------------------------------------
-// 大きなスケールで「どこに雲があるか」を決める（0 = 切れ間 / 1 = 厚い雲）
-float coverage(vec2 xz, int oct) {
-  float c = fbm2(xz * 0.055 + vec2(13.1, 7.7), oct);
-  return smoothstep(1.0 - uCoverage - 0.12, 1.0 - uCoverage + 0.10, c);
+// 雲は「粒（パフ）」の集まりとして作る。
+// 大・中・小の楕円体をセルごとにばら撒き、なめらかに結合する。
+// どこに粒が集まるかは、大きなスケールの「群れ」の場で決める。
+
+vec4 hash42(vec2 p) {
+  vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+  p4 += dot(p4, p4.wzxy + 33.33);
+  return fract((p4.xxyz + p4.yzzw) * p4.zywx);
 }
 
-// 体積密度。雲頂の高さを coverage と 3D ノイズでうねらせ、
-// 細かいノイズで縁を削って「もこもこ」させる
-float density(vec3 p, float cov, bool detail) {
+// 群れの濃さ（0 = 粒がまばら / 1 = 粒が密集して大きな塊になる）
+float coverage(vec2 xz, int oct) {
+  float c = fbm2(xz * 0.03 + vec2(13.1, 7.7), oct);
+  return clamp((c - 0.5) * 2.6 + (uCoverage - 0.5) * 1.6 + 0.5, 0.0, 1.0);
+}
+
+float smin(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
+}
+
+// 一階層ぶんの粒。戻り値は雲の表面までのおおよその距離
+float puffLayer(vec3 p, float cell, float seed, float prob,
+                vec2 rxR, vec2 ryR, vec2 cyR, float k) {
+  vec2 id = floor(p.xz / cell);
+  float d = 1e3;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 cid = id + vec2(float(i), float(j));
+      vec4 h = hash42(cid + seed);
+      // 群れが薄い場所では、粒は消えるのではなく小さくなっていく
+      float s = smoothstep(h.w - 0.12, h.w + 0.12, prob);
+      if (s <= 0.0) continue;
+      vec2 cxz = (cid + 0.2 + 0.6 * h.xy) * cell;
+      float h2 = fract(h.z * 7.13 + h.x * 3.1);
+      float h3 = fract(h.y * 5.31 + h.w * 2.7);
+      float sz = 0.35 + 0.65 * s;
+      float rx = mix(rxR.x, rxR.y, h.z) * cell * sz;
+      float ry = mix(ryR.x, ryR.y, h2) * sz;
+      float cy = mix(cyR.x, cyR.y, h3 * h3);
+      vec3 q = p - vec3(cxz.x, cy, cxz.y);
+      // 底は平たく、上はふくらむ
+      float ryy = q.y > 0.0 ? ry : ry * 0.45;
+      q /= vec3(rx, ryy, rx);
+      float e = (length(q) - 1.0) * min(rx, ryy);
+      d = smin(d, e, k);
+    }
+  }
+  return d;
+}
+
+// 粒の集まり全体の距離場。lod = true で小さな粒まで含める
+float cloudSDF(vec3 p, float cov, bool lod) {
+  float pBig = smoothstep(0.45, 0.9, cov) * 0.85;   // 大きな塊は密な場所にだけ
+  float pMid = 0.18 + 0.75 * cov;
+  float pSml = 0.32 + 0.6 * cov;                     // 小さな粒はどこにでも少し
+  float d = puffLayer(p, 11.0, 1.7, pBig, vec2(0.40, 0.65), vec2(1.6, 2.7), vec2(0.6, 1.0), 2.4);
+  d = smin(d, puffLayer(p, 4.6, 7.3, pMid, vec2(0.36, 0.60), vec2(0.9, 1.6), vec2(0.4, 1.3), 1.2), 1.2);
+  if (lod) {
+    d = smin(d, puffLayer(p, 2.3, 3.9, pSml, vec2(0.30, 0.52), vec2(0.45, 0.85), vec2(0.35, 1.9), 0.5), 0.5);
+  }
+  return d;
+}
+
+#define NOISE_AMP 0.55
+
+// 距離場から密度へ。表面をノイズでうねらせ、縁を丸いこぶ状に削る
+float densityFromSDF(vec3 p, float sdf, bool detail) {
   float y01 = (p.y - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT);
   if (y01 < 0.0 || y01 > 1.0) return 0.0;
-
-  vec3 q = p * vec3(0.17, 0.24, 0.17) + vec3(uTime * 0.012, -uTime * 0.018, 0.0);
-  float n = fbm3(q, detail ? 4 : 3);
-
-  // 雲頂の高さ（0..1）
-  float topH = -0.22 + 1.12 * cov;
-  float d = topH - y01 + (n - 0.5) * 1.1;
-
-  // 底はふんわり
-  d *= smoothstep(0.0, 0.22, y01);
+  vec3 drift = vec3(uTime * 0.02, -uTime * 0.03, 0.0);
+  float n = fbm3(p * 0.34 + drift, detail ? 3 : 2);
+  float d = -sdf + (n - 0.5) * 2.0 * NOISE_AMP;
   if (d <= 0.0) return 0.0;
-
   if (detail) {
-    // 縁だけを細かく削る（内部は保つ）
-    float dn = fbm3(p * 0.85 + vec3(0.0, uTime * 0.04, uTime * 0.02), 3);
-    // 1-|2n-1| で丸いこぶ状に（カリフラワーのような雲頂）
+    float dn = fbm3(p * 0.95 + vec3(0.0, uTime * 0.05, uTime * 0.03), 2);
     float bl = 1.0 - abs(dn * 2.0 - 1.0);
-    d -= (1.0 - bl) * 0.22 * (1.0 - smoothstep(0.0, 0.3, d));
+    d -= (1.0 - bl) * 0.38 * (1.0 - smoothstep(0.0, 0.55, d));
     if (d <= 0.0) return 0.0;
   }
-  return clamp(d * 5.5, 0.0, 1.0);
+  d *= smoothstep(0.0, 0.08, y01);
+  return clamp(d * 1.7, 0.0, 1.0);
 }
 
 float hg(float c, float g) {
@@ -155,14 +273,15 @@ float hg(float c, float g) {
   return (1.0 - g2) / (4.0 * 3.14159 * pow(1.0 + g2 - 2.0 * g * c, 1.5));
 }
 
-// 太陽方向に向かって雲がどれだけ詰まっているか（光学的厚み）
-float lightMarch(vec3 p) {
+// 光源方向に向かって雲がどれだけ詰まっているか（光学的厚み）
+float lightMarch(vec3 p, float cov) {
   float od = 0.0;
-  float stepL = 0.12;
+  float stepL = 0.14;
   for (int i = 0; i < 6; i++) {
     p += sunDir * stepL;
     if (p.y > CLOUD_TOP) break;
-    od += density(p, coverage(p.xz, 3), false) * stepL;
+    float s = cloudSDF(p, cov, false);
+    if (s < NOISE_AMP) od += densityFromSDF(p, s, false) * stepL;
     stepL *= 1.55;
   }
   return od;
@@ -170,19 +289,11 @@ float lightMarch(vec3 p) {
 
 // ---- 空 -------------------------------------------------------
 void setupLight() {
-  float el = uSun.y;
-  float az = uSun.x;
-  sunDir = normalize(vec3(cos(el) * sin(az), sin(el), cos(el) * cos(az)));
-  dayK = smoothstep(0.02, 0.75, el);
-
-  // 太陽が低いほど、大気を長く通って赤くなる
-  vec3 low  = vec3(1.00, 0.55, 0.26);
-  vec3 high = vec3(1.00, 0.94, 0.86);
-  sunCol = mix(low, high, smoothstep(0.0, 0.55, el)) * mix(3.0, 3.6, dayK);
-  sunCol *= smoothstep(-0.08, 0.06, el) * 0.9 + 0.1;
-
-  skyZenith  = mix(vec3(0.09, 0.19, 0.46), vec3(0.11, 0.28, 0.70), dayK);
-  skyHorizon = mix(vec3(0.98, 0.64, 0.42), vec3(0.66, 0.80, 0.96), dayK);
+  // 時刻からの色や向きの計算は JS 側で済ませてある
+  sunDir = uLightDir;
+  sunCol = uLightCol;
+  skyZenith = uZenith;
+  skyHorizon = uHorizon;
 }
 
 vec3 sky(vec3 rd) {
@@ -190,8 +301,8 @@ vec3 sky(vec3 rd) {
   float sd = max(dot(rd, sunDir), 0.0);
   vec3 c = mix(skyHorizon, skyZenith, 1.0 - exp(-h * 6.5));
   // 太陽側の地平線はより明るく暖かく
-  float sideK = pow(max(dot(normalize(vec3(rd.x, 0.0, rd.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0), 3.0);
-  c = mix(c, c * vec3(1.25, 1.05, 0.9), sideK * (1.0 - h) * (1.0 - dayK * 0.6));
+  float sideK = pow(max(dot(normalize(vec3(rd.x, 0.0, rd.z)), normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0), 3.0);
+  c = mix(c, c * vec3(1.3, 1.05, 0.85), sideK * (1.0 - h) * uWarm);
   c += sunCol * (0.025 * pow(sd, 4.0) + 0.14 * pow(sd, 40.0) + 0.6 * pow(sd, 600.0));
   return c;
 }
@@ -209,8 +320,49 @@ vec3 cirrus(vec3 rd, vec3 c) {
 }
 
 vec3 sunDisc(vec3 rd) {
-  float sd = dot(rd, sunDir);
-  return sunCol * smoothstep(0.99955, 0.99975, sd) * 14.0;
+  float sd = dot(rd, uSunDir);
+  return uSunDiscCol * smoothstep(0.99955, 0.99975, sd) * 14.0;
+}
+
+// 月：うっすら海（暗い模様）のある円盤と、まわりの光の輪
+vec3 moon(vec3 rd, vec3 c) {
+  if (uMoonVis <= 0.0) return c;
+  float md = dot(rd, uMoonDir);
+  c += vec3(0.55, 0.65, 0.9) * (0.10 * pow(max(md, 0.0), 900.0) + 0.02 * pow(max(md, 0.0), 40.0)) * uMoonVis;
+  float R = 0.024;
+  if (md > cos(R * 1.1)) {
+    vec3 mr = normalize(cross(vec3(0.0, 1.0, 0.0), uMoonDir));
+    vec3 mu = cross(uMoonDir, mr);
+    vec2 lp = vec2(dot(rd, mr), dot(rd, mu)) / sin(R);
+    float r2 = dot(lp, lp);
+    float a = 1.0 - smoothstep(0.86, 1.0, sqrt(r2));
+    float maria = fbm2(lp * 1.7 + vec2(3.1, 1.3), 4);
+    float limb = sqrt(max(1.0 - r2, 0.0));
+    vec3 ms = vec3(0.96, 0.94, 0.88) * (0.62 + 0.38 * smoothstep(0.38, 0.62, maria)) * (0.7 + 0.3 * limb);
+    c = mix(c, ms * 1.6, a * uMoonVis);
+  }
+  return c;
+}
+
+// 星と、うっすらとした天の川
+vec3 stars(vec3 rd) {
+  if (uStars <= 0.0 || rd.y <= 0.0) return vec3(0.0);
+  vec3 p = rd * 130.0;
+  vec3 id = floor(p);
+  vec3 f = fract(p) - 0.5;
+  float h = hash13(id);
+  vec3 col = vec3(0.0);
+  if (h > 0.991) {
+    vec3 off = (vec3(hash13(id + 1.7), hash13(id + 3.1), hash13(id + 7.3)) - 0.5) * 0.5;
+    float dd = length(f - off);
+    float b = (h - 0.991) / 0.009;
+    float tw = 0.65 + 0.35 * sin(uTime * (1.5 + h * 4.0) + h * 300.0);
+    vec3 tint = mix(vec3(0.7, 0.8, 1.0), vec3(1.0, 0.85, 0.7), hash13(id + 9.9));
+    col = tint * exp(-dd * dd * 22.0) * (0.15 + b * b * 1.4) * tw;
+  }
+  float band = exp(-pow(dot(rd, normalize(vec3(0.55, 0.35, -0.75))) * 3.2, 2.0));
+  col += vec3(0.05, 0.06, 0.09) * band * smoothstep(0.35, 0.75, fbm2(rd.xz / (rd.y + 0.3) * 3.0, 4));
+  return col * uStars * smoothstep(0.0, 0.25, rd.y);
 }
 
 // 地平線付近の霞の色（遠くの雲海が溶けていく色）
@@ -310,13 +462,20 @@ void main() {
         if (t > tExit || T < 0.015) break;
         vec3 p = ro + rd * t;
         float dt = 0.035 + t * 0.008;
-        float cov = coverage(p.xz, 4);
-        float d = density(p, cov, true);
+        bool lod = t < 85.0;  // 遠くの小さな粒は省略
+        float cov = coverage(p.xz, 3);
+        float sdf = cloudSDF(p, cov, lod);
+        // 雲から遠いところは距離場を使って一気に進む
+        if (sdf > NOISE_AMP + 0.05) {
+          t += max(dt, sdf - NOISE_AMP);
+          continue;
+        }
+        float d = densityFromSDF(p, sdf, lod);
 
         if (d > 0.002) {
           if (tFirst < 0.0) tFirst = t;
           float y01 = (p.y - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT);
-          float od = lightMarch(p) * EXTINCTION;
+          float od = lightMarch(p, cov) * EXTINCTION;
 
           // 多重散乱の近似：減衰を弱め、位相をなだらかにした成分を足していく
           float ms = exp(-od) * ph0
@@ -333,7 +492,7 @@ void main() {
           col += T * S * (1.0 - Tr);
           T *= Tr;
         } else {
-          dt *= 1.6; // 空っぽの空間は大股で
+          dt *= 1.3;
         }
         t += dt;
       }
@@ -352,7 +511,9 @@ void main() {
       bg = haze;
     }
   } else {
+    bg += stars(rd);
     bg = cirrus(rd, bg);
+    bg = moon(rd, bg);
     bg += sunDisc(rd);
     // 地平線のすぐ上にもうっすら霞
     bg = mix(bg, hazeColor(rd), exp(-rd.y * 40.0) * 0.6);
@@ -364,7 +525,7 @@ void main() {
   float sd = max(dot(rd, sunDir), 0.0);
   col += sunCol * 0.025 * pow(sd, 12.0);
 
-  col = aces(col * 0.68);
+  col = aces(col * uExposure);
   col = pow(col, vec3(1.0 / 2.2));
 
   // ビネット
@@ -378,7 +539,7 @@ void main() {
 `;
 
 function canvasSize() {
-  // 雲海は横長が映えるので 16:9 で画面に収める
+  // 雲海は横長が映えるので 16:9 で画面に収める（下にゲージの余白）
   let w = windowWidth - 40;
   let h = windowHeight - 40;
   if (w / h > 16 / 9) w = (h * 16) / 9;
@@ -395,18 +556,180 @@ function buildBuffer() {
   cloudShader = gfx.createShader(VERT, FRAG);
 }
 
+// ---- 時刻 → 光と空 ---------------------------------------------
+const mixArr = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const ease = (t) => t * t * (3 - 2 * t);
+const sstep = (a, b, x) => ease(constrain((x - a) / (b - a), 0, 1));
+const dirFrom = (az, el) => [cos(el) * sin(az), sin(el), cos(el) * cos(az)];
+
+function skyColors(h, theme) {
+  for (let i = 0; i < TIMELINE.length - 1; i++) {
+    const [h0, k0] = TIMELINE[i];
+    const [h1, k1] = TIMELINE[i + 1];
+    if (h >= h0 && h <= h1) {
+      const t = ease((h - h0) / (h1 - h0));
+      return {
+        z: mixArr(theme[k0].z, theme[k1].z, t),
+        h: mixArr(theme[k0].h, theme[k1].h, t),
+      };
+    }
+  }
+  return { z: theme.night.z, h: theme.night.h };
+}
+
+function lightingAt(h) {
+  const theme = THEMES[themeIndex];
+
+  // 太陽：6 時に昇り 18 時に沈む。朝は左手前、夕方は右手前に
+  const sunEl = 1.2 * sin(((h - 6) / 12) * PI);
+  const sunAz = ((h - 12) / 6) * 0.55 + azOffset;
+  // 月：18 時に左から昇り 6 時に右へ沈む。画面に収まる低い弧を描く
+  const hn = h < 12 ? h + 24 : h;
+  const moonEl = 0.32 * sin(((hn - 18) / 12) * PI);
+  const moonAz = ((hn - 24) / 6) * 0.6 + azOffset;
+
+  const dayK = sstep(0.02, 0.75, sunEl);
+  const nightK = 1 - sstep(-0.3, 0.0, sunEl);
+
+  // 太陽の色：低いほど大気を長く通って赤くなる
+  const low = [1.0, 0.55, 0.26];
+  const high = [1.0, 0.94, 0.86];
+  let sunCol = mixArr(low, high, sstep(0.0, 0.55, sunEl));
+  const sunI = sstep(-0.12, 0.04, sunEl) * (3.0 + 0.6 * dayK);
+  sunCol = sunCol.map((v, i) => v * theme.tint[i] * sunI);
+
+  const moonI = sstep(-0.02, 0.12, moonEl) * nightK * 0.55;
+  const moonCol = [0.62, 0.70, 0.90].map((v) => v * moonI);
+
+  // 明るい方の光で雲を照らす
+  const useSun = sunI * 0.25 >= moonI;
+  const sky = skyColors(h, theme);
+
+  return {
+    lightDir: useSun ? dirFrom(sunAz, sunEl) : dirFrom(moonAz, moonEl),
+    lightCol: useSun ? sunCol : moonCol,
+    sunDir: dirFrom(sunAz, sunEl),
+    sunDiscCol: sunCol.map((v) => v * sstep(-0.03, 0.01, sunEl)),
+    moonDir: dirFrom(moonAz, moonEl),
+    moonVis: sstep(-0.03, 0.02, moonEl) * (0.25 + 0.75 * nightK),
+    zenith: sky.z,
+    horizon: sky.h,
+    warm: (1 - dayK * 0.6) * (1 - nightK),
+    stars: sstep(-0.06, -0.3, sunEl),
+    exposure: 0.68 + (2.1 - 0.68) * nightK,
+  };
+}
+
+function phaseName(h) {
+  if (h < 4.5 || h >= 20.5) return '夜';
+  if (h < 5.6) return '薄明';
+  if (h < 6.6) return '日の出';
+  if (h < 10) return '朝';
+  if (h < 15) return '昼';
+  if (h < 17.4) return '午後';
+  if (h < 18.4) return '夕焼け';
+  return '黄昏';
+}
+
+// ---- UI ------------------------------------------------------
+function buildUI() {
+  const bar = document.createElement('div');
+  bar.className = 'ui';
+  bar.innerHTML = `
+    <button class="play" title="時間を流す (t)">▶</button>
+    <input class="gauge" type="range" min="0" max="24" step="0.01" />
+    <span class="clock"></span>
+    <span class="phase"></span>
+    <button class="theme" title="空の配色 (p / クリック)"></button>
+  `;
+  document.body.appendChild(bar);
+  ui.bar = bar;
+  ui.play = bar.querySelector('.play');
+  ui.gauge = bar.querySelector('.gauge');
+  ui.clock = bar.querySelector('.clock');
+  ui.phase = bar.querySelector('.phase');
+  ui.theme = bar.querySelector('.theme');
+
+  ui.gauge.value = hour;
+  ui.gauge.addEventListener('input', () => (hour = parseFloat(ui.gauge.value)));
+  ui.play.addEventListener('click', togglePlay);
+  ui.theme.addEventListener('click', nextTheme);
+  placeUI();
+  ['mousemove', 'pointerdown', 'keydown', 'touchstart'].forEach((e) =>
+    window.addEventListener(e, wakeUI)
+  );
+  wakeUI();
+  updateUI();
+}
+
+function placeUI() {
+  const r = cnv.elt.getBoundingClientRect();
+  ui.bar.style.left = `${r.left + r.width / 2}px`;
+  ui.bar.style.top = `${r.bottom - 16}px`;
+}
+
+let lastActive = 0;
+function wakeUI() {
+  lastActive = millis();
+  ui.bar.classList.remove('idle');
+}
+
+function updateUI() {
+  // しばらく触らないとゲージは消える（作品を邪魔しない）
+  if (millis() - lastActive > 3000 && !ui.bar.matches(':hover')) ui.bar.classList.add('idle');
+  const hh = floor(hour) % 24;
+  const mm = floor((hour % 1) * 60);
+  ui.clock.textContent = `${nf(hh, 2)}:${nf(mm, 2)}`;
+  ui.phase.textContent = phaseName(hour);
+  ui.theme.textContent = THEMES[themeIndex].name;
+  ui.play.textContent = playing ? '❚❚' : '▶';
+  if (document.activeElement !== ui.gauge) ui.gauge.value = hour;
+}
+
+function togglePlay() {
+  playing = !playing;
+  updateUI();
+}
+
+function nextTheme() {
+  themeIndex = (themeIndex + 1) % THEMES.length;
+  updateUI();
+}
+
+// ---- p5 ------------------------------------------------------
 function setup() {
   const [w, h] = canvasSize();
-  createCanvas(w, h);
+  cnv = createCanvas(w, h);
   pixelDensity(1);
   buildBuffer();
+  buildUI();
+
+  cnv.mousePressed(() => {
+    dragFrom = { x: mouseX, y: mouseY, az: azOffset, moved: false };
+  });
 }
 
 function draw() {
+  if (playing) {
+    hour = (hour + (deltaTime / 1000) * (24 / DAY_SECONDS)) % 24;
+  }
+  updateUI();
+
+  const L = lightingAt(hour);
   gfx.shader(cloudShader);
   cloudShader.setUniform('uRes', [gfx.width, gfx.height]);
   cloudShader.setUniform('uTime', millis() / 1000);
-  cloudShader.setUniform('uSun', [sun.az, sun.el]);
+  cloudShader.setUniform('uLightDir', L.lightDir);
+  cloudShader.setUniform('uLightCol', L.lightCol);
+  cloudShader.setUniform('uSunDir', L.sunDir);
+  cloudShader.setUniform('uSunDiscCol', L.sunDiscCol);
+  cloudShader.setUniform('uMoonDir', L.moonDir);
+  cloudShader.setUniform('uMoonVis', L.moonVis);
+  cloudShader.setUniform('uZenith', L.zenith);
+  cloudShader.setUniform('uHorizon', L.horizon);
+  cloudShader.setUniform('uWarm', L.warm);
+  cloudShader.setUniform('uStars', L.stars);
+  cloudShader.setUniform('uExposure', L.exposure);
   cloudShader.setUniform('uCoverage', COVERAGE);
   cloudShader.setUniform('uSpeed', FLIGHT_SPEED);
   gfx.rect(0, 0, gfx.width, gfx.height);
@@ -416,17 +739,15 @@ function draw() {
   image(gfx, 0, 0, width, height);
 }
 
-function mousePressed() {
-  dragFrom = { x: mouseX, y: mouseY, az: sun.az, el: sun.el };
-}
-
 function mouseDragged() {
   if (!dragFrom) return;
-  sun.az = dragFrom.az + ((mouseX - dragFrom.x) / width) * 2.0;
-  sun.el = constrain(dragFrom.el - ((mouseY - dragFrom.y) / height) * 1.2, -0.05, 1.3);
+  if (abs(mouseX - dragFrom.x) + abs(mouseY - dragFrom.y) > 4) dragFrom.moved = true;
+  azOffset = dragFrom.az + ((mouseX - dragFrom.x) / width) * 1.5;
 }
 
 function mouseReleased() {
+  // 動かさずに離したら「クリック」として配色を切り替える
+  if (dragFrom && !dragFrom.moved) nextTheme();
   dragFrom = null;
 }
 
@@ -434,9 +755,13 @@ function windowResized() {
   const [w, h] = canvasSize();
   resizeCanvas(w, h);
   buildBuffer();
+  placeUI();
 }
 
 function keyPressed() {
+  if (key === 't') togglePlay();
+  if (key === 'p') nextTheme();
+
   if (key === 'q') {
     resIndex = (resIndex + 1) % RES_SCALES.length;
     buildBuffer();
