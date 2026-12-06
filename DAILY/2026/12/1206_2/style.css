@@ -1,0 +1,124 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #05070c;
+}
+
+body {
+  height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+canvas {
+  display: block;
+}
+
+/* ---- 時刻ゲージ ---- */
+.ui {
+  position: absolute;
+  transform: translateY(-100%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(8, 12, 22, 0.42);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.9);
+  font: 13px/1 'Hiragino Sans', 'Noto Sans JP', system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  user-select: none;
+  white-space: nowrap;
+  transition: opacity 0.6s;
+}
+
+.ui.idle {
+  opacity: 0;
+}
+
+.ui button {
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font: inherit;
+  border-radius: 999px;
+  padding: 5px 11px;
+  cursor: pointer;
+}
+
+.ui button:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.ui .play {
+  width: 34px;
+  padding: 5px 0;
+  font-size: 11px;
+}
+
+.ui .clock {
+  font-variant-numeric: tabular-nums;
+  min-width: 3.2em;
+}
+
+.ui .phase {
+  min-width: 3.5em;
+  opacity: 0.75;
+}
+
+/* 一日の空の色をそのままゲージのトラックに */
+.gauge {
+  -webkit-appearance: none;
+  appearance: none;
+  width: min(26vw, 260px);
+  height: 6px;
+  border-radius: 3px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    #0a0f2a 0%,
+    #0a0f2a 18%,
+    #6a4a78 22.5%,
+    #f0915a 26%,
+    #8fb8e8 34%,
+    #5c9be0 50%,
+    #8fb8e8 66%,
+    #f07a3c 73.5%,
+    #8a3048 76.5%,
+    #2a2050 80.5%,
+    #0a0f2a 85%,
+    #0a0f2a 100%
+  );
+}
+
+.gauge::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
+}
+
+.gauge::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
+}
+
+.ui .end {
+  opacity: 0.7;
+  font-size: 12px;
+}
+
+canvas {
+  touch-action: manipulation;
+}
