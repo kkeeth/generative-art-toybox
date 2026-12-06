@@ -81,16 +81,21 @@ let playing = false;
 let cnv;
 let ui = {};
 
-const VERT = `
+// OpenProcessing は GLSL の関数宣言（戻り値なし + 関数名）を見つけると、
+// Processing(Java) のスケッチだと判定してしまう。
+// そこでシェーダーの中では戻り値なしの型を FN と書いておき、コンパイル直前に戻す。
+const glsl = (src) => src.replace(/\bFN\b/g, ['vo', 'id'].join(''));
+
+const VERT = glsl(`
 precision highp float;
 attribute vec3 aPosition;
-void main() {
+FN main() {
   // p5 の rect() は 0..1 の四角形を渡してくるので、そのまま画面全体に広げる
   gl_Position = vec4(aPosition.xy * 2.0 - 1.0, 0.0, 1.0);
 }
-`;
+`);
 
-const FRAG = `
+const FRAG = glsl(`
 precision highp float;
 
 uniform vec2  uRes;
@@ -285,7 +290,7 @@ float lightMarch(vec3 p, float cov) {
 }
 
 // ---- 空 -------------------------------------------------------
-void setupLight() {
+FN setupLight() {
   // 時刻からの色や向きの計算は JS 側で済ませてある
   sunDir = uLightDir;
   sunCol = uLightCol;
@@ -411,7 +416,7 @@ vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
-void main() {
+FN main() {
   setupLight();
 
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y * 2.0;
@@ -533,7 +538,10 @@ void main() {
 
   gl_FragColor = vec4(col, 1.0);
 }
-`;
+`);
+
+// 動画（H.264）に変換するとき縦横が偶数でないと失敗するので、偶数に切り捨てる
+const even = (v) => floor(v / 2) * 2;
 
 function canvasSize() {
   // 雲海は横長が映えるので 16:9 で画面に収める（下にゲージの余白）
@@ -541,7 +549,7 @@ function canvasSize() {
   let h = windowHeight - 40;
   if (w / h > 16 / 9) w = (h * 16) / 9;
   else h = (w * 9) / 16;
-  return [floor(w), floor(h)];
+  return [even(w), even(h)];
 }
 
 function buildBuffer() {
