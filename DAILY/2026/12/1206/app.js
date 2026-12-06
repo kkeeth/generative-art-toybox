@@ -564,16 +564,19 @@ function nextPalette() {
 }
 
 // ---- p5 ------------------------------------------------------
+// 動画（H.264）に変換するとき縦横が偶数でないと失敗するので、偶数に切り捨てる
+const even = (v) => floor(v / 2) * 2;
+
 function canvasSize() {
   // スマホなどの縦長画面は全面に、横長の画面は 16:9 で収める
   if (windowHeight > windowWidth || windowWidth < 700 || windowHeight < 500) {
-    return [windowWidth, windowHeight];
+    return [even(windowWidth), even(windowHeight)];
   }
   let w = windowWidth - 40;
   let h = windowHeight - 40;
   if (w / h > 16 / 9) w = (h * 16) / 9;
   else h = (w * 9) / 16;
-  return [floor(w), floor(h)];
+  return [even(w), even(h)];
 }
 
 // 画面の縦横比に合わせて、飛行機の位置と大きさを決める

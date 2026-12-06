@@ -540,13 +540,16 @@ FN main() {
 }
 `);
 
+// 動画（H.264）に変換するとき縦横が偶数でないと失敗するので、偶数に切り捨てる
+const even = (v) => floor(v / 2) * 2;
+
 function canvasSize() {
   // 雲海は横長が映えるので 16:9 で画面に収める（下にゲージの余白）
   let w = windowWidth - 40;
   let h = windowHeight - 40;
   if (w / h > 16 / 9) w = (h * 16) / 9;
   else h = (w * 9) / 16;
-  return [floor(w), floor(h)];
+  return [even(w), even(h)];
 }
 
 function buildBuffer() {
