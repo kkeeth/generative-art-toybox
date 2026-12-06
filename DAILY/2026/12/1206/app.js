@@ -79,15 +79,20 @@ let planeVel = 0;
 let pressAt = null;
 let sh;
 
-const VERT = `
+// OpenProcessing は GLSL の関数宣言（戻り値なし + 関数名）を見つけると、
+// Processing(Java) のスケッチだと判定してしまう。
+// そこでシェーダーの中では戻り値なしの型を FN と書いておき、コンパイル直前に戻す。
+const glsl = (src) => src.replace(/\bFN\b/g, ['vo', 'id'].join(''));
+
+const VERT = glsl(`
 precision highp float;
 attribute vec3 aPosition;
-void main() {
+FN main() {
   gl_Position = vec4(aPosition.xy * 2.0 - 1.0, 0.0, 1.0);
 }
-`;
+`);
 
-const FRAG = `
+const FRAG = glsl(`
 precision highp float;
 
 uniform vec2  uRes;
@@ -277,7 +282,7 @@ float layerTop(float x, float base, float amp, float freq, float seed, float tow
   return base + swell + ripple + puff;
 }
 
-void cloudLayer(inout vec3 col, vec2 p, float base, float amp, float freq,
+FN cloudLayer(inout vec3 col, vec2 p, float base, float amp, float freq,
                 float speed, float fog, float seed, float tower) {
   float x = p.x + uTime * speed;
   float top = layerTop(x, base, amp, freq, seed, tower);
@@ -331,7 +336,7 @@ float mountainTop(float x, float base, float amp, float freq, float seed, float 
 }
 
 // 雲海から頭を出す山。すそは手前の雲に隠れ、霞に溶ける
-void mountain(inout vec3 col, vec2 p, float base, float amp, float freq,
+FN mountain(inout vec3 col, vec2 p, float base, float amp, float freq,
               float speed, float fog, float seed, float occ) {
   float x = p.x + uTime * speed;
   float env = mountainEnv(x, freq, seed, occ);
@@ -367,7 +372,7 @@ float sdCap(vec2 p, vec2 a, vec2 b, float ra, float rb) {
   return length(pa - ba * h) - mix(ra, rb, h);
 }
 
-void edge(vec2 p, vec2 a, vec2 b, inout float d, inout float s) {
+FN edge(vec2 p, vec2 a, vec2 b, inout float d, inout float s) {
   vec2 e = b - a, w = p - a;
   vec2 q = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
   d = min(d, dot(q, q));
@@ -396,7 +401,7 @@ float planeSDF(vec2 q) {
   return d;
 }
 
-void drawPlane(inout vec3 col, vec2 p) {
+FN drawPlane(inout vec3 col, vec2 p) {
   vec2 pos = vec2(uPlane.x * aspect, uPlane.y);
   float S = uPlaneS;
   float pitch = uPlane.z;
@@ -436,7 +441,7 @@ void drawPlane(inout vec3 col, vec2 p) {
 }
 
 // 飛行機雲：エンジンの後ろに伸び、遠いほど太く、ちぎれていく
-void contrail(inout vec3 col, vec2 p) {
+FN contrail(inout vec3 col, vec2 p) {
   vec2 pos = vec2(uPlane.x * aspect, uPlane.y);
   float S = uPlaneS;
   for (int k = 0; k < 2; k++) {
@@ -459,7 +464,7 @@ void contrail(inout vec3 col, vec2 p) {
 
 // 飛行機のまわりを横切るちぎれ雲
 // yOff: 飛行機からの高さのずれ / speed: 流れる速さ / seed: 形の種
-void wisps(inout vec3 col, vec2 p, float yOff, float width, float speed, float seed, float amount) {
+FN wisps(inout vec3 col, vec2 p, float yOff, float width, float speed, float seed, float amount) {
   float x = p.x + uTime * speed;
   // 横方向にまばらな「群れ」として現れる
   float env = smoothstep(0.45, 0.75, noise2(vec2(x * 0.45, seed)));
@@ -473,7 +478,7 @@ void wisps(inout vec3 col, vec2 p, float yOff, float width, float speed, float s
   col = mix(col, mix(uR4, uR5, m2), m1 * amount);
 }
 
-void main() {
+FN main() {
   aspect = uRes.x / uRes.y;
   px = 1.0 / uRes.y;
   vec2 p = gl_FragCoord.xy / uRes.y;
@@ -521,7 +526,7 @@ void main() {
 
   gl_FragColor = vec4(col, 1.0);
 }
-`;
+`);
 
 // ---- 配色の補間 -------------------------------------------------
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
