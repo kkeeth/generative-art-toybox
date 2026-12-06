@@ -25,7 +25,7 @@ const PALETTES = [
     name: '夕凪',
     skyTop: '#33407e', skyMid: '#c4676d', skyBot: '#f5b47c', sun: '#fff2cc',
     ramp: ['#9a7a92', '#c49aa3', '#e2b8ad', '#f4d2bb', '#fde6d1', '#fff8ee'],
-    haze: '#f7cdb4',
+    haze: '#f7cdb4', mount: '#5a4766',
     planeDark: '#2a1d2b', planeMid: '#553543', planeRim: '#ffcf9a',
     accent: '#ff4a3a', window: '#ffd9a0',
     sunPos: [0.78, 0.56], night: 0,
@@ -34,7 +34,7 @@ const PALETTES = [
     name: '朝凪',
     skyTop: '#7aa4c7', skyMid: '#e6c3c9', skyBot: '#fbe8d0', sun: '#fffaf0',
     ramp: ['#a3abc8', '#c2c5dc', '#dcd9e8', '#eee8f0', '#f9f4f3', '#ffffff'],
-    haze: '#f6e6e4',
+    haze: '#f6e6e4', mount: '#77789a',
     planeDark: '#3a435e', planeMid: '#6a7795', planeRim: '#fff3e6',
     accent: '#ff6b6b', window: '#f6f0ff',
     sunPos: [0.12, 0.72], night: 0,
@@ -43,7 +43,7 @@ const PALETTES = [
     name: '白昼',
     skyTop: '#2c6cb6', skyMid: '#66a4da', skyBot: '#c0e0f2', sun: '#ffffff',
     ramp: ['#a4b7cb', '#c0cede', '#d9e3ed', '#eaf1f6', '#f6f9fc', '#ffffff'],
-    haze: '#e2eef6',
+    haze: '#e2eef6', mount: '#5f7593',
     planeDark: '#33414f', planeMid: '#8796a6', planeRim: '#ffffff',
     accent: '#ff3b30', window: '#2a3644',
     sunPos: [0.66, 0.90], night: 0,
@@ -52,7 +52,7 @@ const PALETTES = [
     name: '紅霞',
     skyTop: '#2a1640', skyMid: '#7a2a5a', skyBot: '#e2535a', sun: '#ffe08a',
     ramp: ['#9a5c78', '#c07c88', '#de9e96', '#f3bfa4', '#ffdcbc', '#fff2e2'],
-    haze: '#f0a08e',
+    haze: '#f0a08e', mount: '#4a2a4a',
     planeDark: '#1a0a1a', planeMid: '#3d1a33', planeRim: '#ffb36b',
     accent: '#ffe08a', window: '#ffcf7a',
     sunPos: [0.55, 0.50], night: 0,
@@ -61,7 +61,7 @@ const PALETTES = [
     name: '月夜',
     skyTop: '#090f2c', skyMid: '#18224c', skyBot: '#37407a', sun: '#f3efdc',
     ramp: ['#3e4878', '#58639a', '#7884b8', '#9ba6d0', '#c0c9e8', '#e8edff'],
-    haze: '#5a6496',
+    haze: '#5a6496', mount: '#1a2044',
     planeDark: '#04071a', planeMid: '#161d3c', planeRim: '#c6d0ff',
     accent: '#ff3b3b', window: '#ffd27a',
     sunPos: [0.80, 0.80], night: 1,
@@ -95,7 +95,7 @@ uniform float uTime;
 uniform vec3  uPlane;    // x（画面幅比）, y, 機首の傾き
 uniform float uPlaneS;   // 飛行機の大きさ
 uniform vec3  uR0, uR1, uR2, uR3, uR4, uR5;
-uniform vec3  uSkyTop, uSkyMid, uSkyBot, uSun, uHaze;
+uniform vec3  uSkyTop, uSkyMid, uSkyBot, uSun, uHaze, uMount;
 uniform vec3  uPlaneDark, uPlaneMid, uPlaneRim, uAccent, uWindow;
 uniform vec2  uSunPos;
 uniform float uNight;
@@ -265,17 +265,16 @@ float bumps(float x, float cell, float seed) {
 
 float layerTop(float x, float base, float amp, float freq, float seed, float tower) {
   float drift = uTime * 0.004;
-  if (tower > 0.5) {
-    // 遠くの入道雲：ところどころにだけ、高くそびえる
-    float m = smoothstep(0.5, 0.8, noise2(vec2(x * freq * 0.35, seed)));
-    float r = ridge(vec2(x * freq, seed + drift), 4);
-    return base + amp * pow(r, 1.4) * m + bumps(x, 0.03, seed) * 0.4 * m;
-  }
-  // 大きなこぶ + その上の小さなこぶ + ゆるいうねり
   float cell = 0.55 / freq;
-  float t = bumps(x + drift, cell, seed) + bumps(x + drift * 1.7, cell * 0.38, seed + 5.0) * 0.55;
-  t += (noise2(vec2(x * freq * 0.4, seed + 3.0)) - 0.5) * amp * 0.9;
-  return base + t * (amp / (cell * 0.9));
+  float k = amp / (cell * 0.9);
+  // ベースはゆるやかにうねる「面」
+  float swell = (fbm(vec2(x * freq * 0.35, seed + drift * 2.0), 3) - 0.5) * amp * 2.2;
+  // 面の表情になる、細かいさざ波
+  float ripple = bumps(x + drift * 1.7, cell * 0.32, seed + 5.0) * k * 0.45;
+  // 粒（もこもこ）は、ところどころに集まって現れる
+  float m = smoothstep(0.45, 0.70, noise2(vec2(x * freq * 0.12, seed + 9.0)));
+  float puff = max(bumps(x + drift, cell, seed), 0.0) * k * 1.5 * m;
+  return base + swell + ripple + puff;
 }
 
 void cloudLayer(inout vec3 col, vec2 p, float base, float amp, float freq,
@@ -296,15 +295,68 @@ void cloudLayer(inout vec3 col, vec2 p, float base, float amp, float freq,
   float lit = clamp(dot(n, L) * 0.7 + 0.3, 0.0, 1.0);
 
   float rim = 1.0 - smoothstep(0.0, 0.015 + amp * 0.3, d);
-  float body = fbm(vec2(x * freq * 2.3, p.y * freq * 3.2) + seed * 1.7 + uTime * 0.01, 4);
+  // 面の上を横に流れる、うねりの陰影
+  float body = fbm(vec2(x * freq * 0.9, p.y * freq * 7.0) + seed * 1.7 + uTime * 0.01, 4);
   float depth = smoothstep(0.0, amp * 1.7 + 0.04, d);
 
   // 基本は明るく、影は輪郭の下にやわらかく入るだけ
   float edgeHi = 1.0 - smoothstep(0.0, 0.004 + amp * 0.07, d);   // こぶの上端の明るい縁
-  float v = 0.58 + 0.42 * rim * lit + 0.2 * edgeHi * lit + (body - 0.5) * 0.5
-          - 0.46 * depth * (1.0 - 0.35 * lit);
+  float v = 0.62 + 0.32 * rim * lit + 0.12 * edgeHi * lit + (body - 0.5) * 0.6
+          - 0.38 * depth * (1.0 - 0.35 * lit);
   v += jitter(vec2(x, p.y), seed) * 0.8;
   vec3 c = mix(ramp(v), uHaze, fog);
+  col = mix(col, c, a);
+}
+
+// ---- 山 -------------------------------------------------------
+// 尖った稜線：|2n-1| を反転して二乗すると鋭い峰になる
+float ridged(float x, float seed) {
+  float s = 0.0, a = 0.5, w = 0.0;
+  for (int i = 0; i < 5; i++) {
+    float n = 1.0 - abs(noise2(vec2(x, seed + float(i) * 7.1)) * 2.0 - 1.0);
+    s += a * n * n;
+    w += a;
+    x *= 2.1;
+    a *= 0.5;
+  }
+  return s / w;
+}
+
+float mountainEnv(float x, float freq, float seed, float occ) {
+  return smoothstep(occ, occ + 0.2, noise2(vec2(x * freq * 0.12, seed)));
+}
+
+float mountainTop(float x, float base, float amp, float freq, float seed, float occ) {
+  return base + amp * mountainEnv(x, freq, seed, occ) * ridged(x * freq, seed + 1.0);
+}
+
+// 雲海から頭を出す山。すそは手前の雲に隠れ、霞に溶ける
+void mountain(inout vec3 col, vec2 p, float base, float amp, float freq,
+              float speed, float fog, float seed, float occ) {
+  float x = p.x + uTime * speed;
+  float env = mountainEnv(x, freq, seed, occ);
+  if (env <= 0.0) return;
+  float h = base + amp * env * ridged(x * freq, seed + 1.0);
+  float d = h - p.y;
+  if (d < -px) return;
+  // 山が消えかけの場所は、輪郭ごとそっと消す（縦縞を出さない）
+  float a = smoothstep(-px, px, d) * smoothstep(0.0, 0.35, env);
+
+  // 太陽に向いた斜面は少し明るく（2 段）
+  // 斜面の向きは大きな傾きで見る。明るい面は稜線の近くにだけ、斜めに入る
+  float e = 0.012;
+  float xs = x + d * 0.6 * sign(uSunPos.x * aspect - p.x);
+  float sl = (mountainTop(xs + e, base, amp, freq, seed, occ) - mountainTop(xs - e, base, amp, freq, seed, occ)) / (2.0 * e);
+  vec2 n = normalize(vec2(-sl, 1.0));
+  vec2 L = normalize(vec2(uSunPos.x * aspect, uSunPos.y) - vec2(p.x, h));
+  float lit = step(0.62, dot(n, L) + jitter(vec2(x, p.y), seed) * 0.5)
+            * (1.0 - smoothstep(amp * 0.12, amp * 0.4, d));
+  vec3 c = mix(uMount, mix(uMount, uSun, 0.22), lit);
+
+  c = mix(c, uHaze, fog);
+  // すその霞
+  float mist = 1.0 - smoothstep(base, base + amp * 0.5, p.y);
+  c = mix(c, uHaze, mist * 0.65);
   col = mix(col, c, a);
 }
 
@@ -430,10 +482,16 @@ void main() {
 
   // 奥から手前へ：地平線の雲海 → … → 手前の大きな雲
   // 地平線に近いほど、こぶは小さく平らに、霞に溶ける
+  // 地平線の山並み（わりとよく見える）
+  mountain(col, p, 0.432, 0.070, 2.2, 0.005, 0.36, 101.0, 0.32);
   cloudLayer(col, p, 0.452, 0.008, 22.0, 0.006, 0.75, 17.0, 0.0);
   cloudLayer(col, p, 0.446, 0.016, 13.0, 0.009, 0.60, 23.0, 0.0);
   cloudLayer(col, p, 0.432, 0.030, 8.0,  0.015, 0.45, 37.0, 0.0);
+  // 中景の峰（ときどき）
+  mountain(col, p, 0.400, 0.130, 1.6, 0.020, 0.24, 113.0, 0.48);
   cloudLayer(col, p, 0.405, 0.050, 5.0,  0.026, 0.30, 41.0, 0.0);
+  // 近景の峰（まれに）
+  mountain(col, p, 0.330, 0.190, 1.1, 0.035, 0.12, 127.0, 0.54);
   cloudLayer(col, p, 0.355, 0.075, 3.2,  0.045, 0.16, 53.0, 0.0);
   cloudLayer(col, p, 0.275, 0.105, 2.2,  0.080, 0.06, 59.0, 0.0);
   cloudLayer(col, p, 0.170, 0.130, 1.6,  0.140, 0.0,  67.0, 0.0);
@@ -473,7 +531,7 @@ function paletteValues(pal) {
   return {
     ramp: pal.ramp.map(hex),
     skyTop: hex(pal.skyTop), skyMid: hex(pal.skyMid), skyBot: hex(pal.skyBot),
-    sun: hex(pal.sun), haze: hex(pal.haze),
+    sun: hex(pal.sun), haze: hex(pal.haze), mount: hex(pal.mount),
     planeDark: hex(pal.planeDark), planeMid: hex(pal.planeMid), planeRim: hex(pal.planeRim),
     accent: hex(pal.accent), window: hex(pal.window),
     sunPos: pal.sunPos.slice(), night: [pal.night],
@@ -552,6 +610,7 @@ function draw() {
   sh.setUniform('uSkyBot', P.skyBot);
   sh.setUniform('uSun', P.sun);
   sh.setUniform('uHaze', P.haze);
+  sh.setUniform('uMount', P.mount);
   sh.setUniform('uPlaneDark', P.planeDark);
   sh.setUniform('uPlaneMid', P.planeMid);
   sh.setUniform('uPlaneRim', P.planeRim);
