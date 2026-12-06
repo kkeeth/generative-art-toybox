@@ -8,7 +8,6 @@
 //  操作
 //    ゲージ     : 時刻を変える（▶ で時間が流れる）
 //    クリック   : 空の配色を切り替える
-//    横ドラッグ : 太陽・月の方角をずらす
 //    t         : 時間の再生 / 停止
 //    p         : 配色の切り替え
 //    q         : 画質切り替え（重いときは低画質に）
@@ -79,8 +78,6 @@ let resIndex = 0;
 let hour = START_HOUR;
 let themeIndex = 0;
 let playing = false;
-let azOffset = 0;
-let dragFrom = null;
 let cnv;
 let ui = {};
 
@@ -582,11 +579,11 @@ function lightingAt(h) {
 
   // 太陽：6 時に昇り 18 時に沈む。朝は左手前、夕方は右手前に
   const sunEl = 1.2 * sin(((h - 6) / 12) * PI);
-  const sunAz = ((h - 12) / 6) * 0.55 + azOffset;
+  const sunAz = ((h - 12) / 6) * 0.55;
   // 月：18 時に左から昇り 6 時に右へ沈む。画面に収まる低い弧を描く
   const hn = h < 12 ? h + 24 : h;
   const moonEl = 0.32 * sin(((hn - 18) / 12) * PI);
-  const moonAz = ((hn - 24) / 6) * 0.6 + azOffset;
+  const moonAz = ((hn - 24) / 6) * 0.6;
 
   const dayK = sstep(0.02, 0.75, sunEl);
   const nightK = 1 - sstep(-0.3, 0.0, sunEl);
@@ -636,11 +633,11 @@ function buildUI() {
   const bar = document.createElement('div');
   bar.className = 'ui';
   bar.innerHTML = `
+    <button class="theme" title="空の配色 (p / クリック)"></button>
     <button class="play" title="時間を流す (t)">▶</button>
     <input class="gauge" type="range" min="0" max="24" step="0.01" />
     <span class="clock"></span>
     <span class="phase"></span>
-    <button class="theme" title="空の配色 (p / クリック)"></button>
   `;
   document.body.appendChild(bar);
   ui.bar = bar;
@@ -662,10 +659,12 @@ function buildUI() {
   updateUI();
 }
 
+// 操作パネルはキャンバスの中の左下に置く
 function placeUI() {
   const r = cnv.elt.getBoundingClientRect();
-  ui.bar.style.left = `${r.left + r.width / 2}px`;
+  ui.bar.style.left = `${r.left + 16}px`;
   ui.bar.style.top = `${r.bottom - 16}px`;
+  ui.bar.style.maxWidth = `${r.width - 32}px`;
 }
 
 let lastActive = 0;
@@ -704,9 +703,8 @@ function setup() {
   buildBuffer();
   buildUI();
 
-  cnv.mousePressed(() => {
-    dragFrom = { x: mouseX, y: mouseY, az: azOffset, moved: false };
-  });
+  // キャンバスをクリックすると配色が変わる
+  cnv.mouseClicked(nextTheme);
 }
 
 function draw() {
@@ -737,18 +735,6 @@ function draw() {
   drawingContext.imageSmoothingEnabled = true;
   drawingContext.imageSmoothingQuality = 'high';
   image(gfx, 0, 0, width, height);
-}
-
-function mouseDragged() {
-  if (!dragFrom) return;
-  if (abs(mouseX - dragFrom.x) + abs(mouseY - dragFrom.y) > 4) dragFrom.moved = true;
-  azOffset = dragFrom.az + ((mouseX - dragFrom.x) / width) * 1.5;
-}
-
-function mouseReleased() {
-  // 動かさずに離したら「クリック」として配色を切り替える
-  if (dragFrom && !dragFrom.moved) nextTheme();
-  dragFrom = null;
 }
 
 function windowResized() {
