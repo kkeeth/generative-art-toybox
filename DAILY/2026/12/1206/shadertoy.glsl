@@ -19,8 +19,10 @@
 #define DEPTH_FAR       3.5   // how far it flies (larger = smaller when farthest)
 #define SUN_GROW        0.8   // how much the sun / moon grows while the plane is far
 #define VANISH          vec2(0.74, 0.50)  // the point it heads for (x: fraction of width, y)
-#define TILT            20.0  // how much the plane tilts toward where it is heading
-#define TURN_SQUASH     0.3   // how much shorter the plane looks while turning away / back
+#define TILT            14.0  // how much the nose tilts up / down toward where it is heading
+#define YAW_MAX         0.9   // how far the plane turns away / toward us (radians)
+#define BANK            0.35  // how much it banks into the turns (radians)
+#define VIEW_TILT       0.09  // we look at the plane slightly from above (radians)
 #define AIR_SPEED       0.25  // how fast the contrail is left behind
 // ----------------------------------------------------------------
 
@@ -35,7 +37,9 @@ vec3  uPlaneDark, uPlaneMid, uPlaneRim, uAccent, uWindow;
 vec2  uSunPos;
 float uNight;
 float uPlaneK;     // apparent scale of the plane (1 = near, smaller = farther)
-float uSquash;     // length factor of the plane (< 1 while turning)
+mat3  uRot;        // the plane's 3D orientation (yaw, pitch, bank, view)
+vec2  gCap[10];    // projected end points of the round parts (fuselage, nose, tail, 2 engines)
+vec2  gQuad[20];   // projected corners of the flat parts (fin, 2 tailplanes, 2 wings)
 float uLayoutX;    // x of the plane when near (fraction of width)
 float uDepth;      // 0 = near, 1 = farthest
 float uSunScale;   // sun / moon size multiplier
@@ -326,15 +330,45 @@ float sdQuad(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d4) {
   return s * sqrt(d);
 }
 
-// An airliner seen from the side (nose to the right), about 1 unit long
+// The airliner is modelled in 3D (x = nose, y = up, z = right wing, toward us),
+// about 1 unit long, then turned by uRot and drawn flat (orthographic projection).
+// A projected capsule is still a capsule, and a projected flat part is still a
+// quad, so the 2D distance functions above stay exact.
+vec2 pj(vec3 v) { return (uRot * v).xy; }
+
+// Project every part once per frame (called from setPlane)
+void projectPlane() {
+  gCap[0] = pj(vec3(-0.40, 0.0, 0.0));      gCap[1] = pj(vec3(0.36, 0.0, 0.0));       // fuselage
+  gCap[2] = pj(vec3(0.36, 0.0, 0.0));       gCap[3] = pj(vec3(0.47, -0.012, 0.0));    // nose
+  gCap[4] = pj(vec3(-0.40, 0.0, 0.0));      gCap[5] = pj(vec3(-0.57, 0.034, 0.0));    // tail cone
+  gCap[6] = pj(vec3(-0.03, -0.068, 0.18));  gCap[7] = pj(vec3(0.12, -0.062, 0.18));   // right engine
+  gCap[8] = pj(vec3(-0.03, -0.068, -0.18)); gCap[9] = pj(vec3(0.12, -0.062, -0.18));  // left engine
+  // fin
+  gQuad[0] = pj(vec3(-0.34, 0.04, 0.0));  gQuad[1] = pj(vec3(-0.52, 0.03, 0.0));
+  gQuad[2] = pj(vec3(-0.61, 0.215, 0.0)); gQuad[3] = pj(vec3(-0.54, 0.215, 0.0));
+  // tailplanes and wings, right (z > 0) then left
+  for (int i = 0; i < 2; i++) {
+    float sd = i == 0 ? 1.0 : -1.0;
+    gQuad[4 + i * 4] = pj(vec3(-0.45, 0.03, 0.0));
+    gQuad[5 + i * 4] = pj(vec3(-0.56, 0.03, 0.0));
+    gQuad[6 + i * 4] = pj(vec3(-0.63, 0.04, 0.21 * sd));
+    gQuad[7 + i * 4] = pj(vec3(-0.58, 0.04, 0.21 * sd));
+    gQuad[12 + i * 4] = pj(vec3(0.12, -0.03, 0.0));
+    gQuad[13 + i * 4] = pj(vec3(-0.06, -0.035, 0.0));
+    gQuad[14 + i * 4] = pj(vec3(-0.30, -0.01, 0.62 * sd));
+    gQuad[15 + i * 4] = pj(vec3(-0.23, -0.01, 0.62 * sd));
+  }
+}
+
 float planeSDF(vec2 q) {
-  float d = sdCap(q, vec2(-0.40, 0.0), vec2(0.36, 0.0), 0.050, 0.052);           // fuselage
-  d = min(d, sdCap(q, vec2(0.36, 0.0), vec2(0.47, -0.012), 0.052, 0.018));       // nose
-  d = min(d, sdCap(q, vec2(-0.40, 0.0), vec2(-0.57, 0.034), 0.050, 0.010));      // tail cone
-  d = min(d, sdQuad(q, vec2(-0.34, 0.04), vec2(-0.52, 0.03), vec2(-0.61, 0.215), vec2(-0.54, 0.215))); // fin
-  d = min(d, sdQuad(q, vec2(-0.44, 0.03), vec2(-0.50, 0.018), vec2(-0.62, 0.05), vec2(-0.58, 0.058))); // tailplane
-  d = min(d, sdQuad(q, vec2(0.12, -0.02), vec2(-0.02, -0.032), vec2(-0.26, -0.078), vec2(-0.21, -0.078))); // wing
-  d = min(d, sdCap(q, vec2(-0.03, -0.068), vec2(0.12, -0.062), 0.028, 0.033));   // engine
+  float d = sdCap(q, gCap[0], gCap[1], 0.050, 0.052);
+  d = min(d, sdCap(q, gCap[2], gCap[3], 0.052, 0.018));
+  d = min(d, sdCap(q, gCap[4], gCap[5], 0.050, 0.010));
+  d = min(d, sdCap(q, gCap[6], gCap[7], 0.028, 0.033));
+  d = min(d, sdCap(q, gCap[8], gCap[9], 0.028, 0.033));
+  for (int i = 0; i < 5; i++) {
+    d = min(d, sdQuad(q, gQuad[i * 4], gQuad[i * 4 + 1], gQuad[i * 4 + 2], gQuad[i * 4 + 3]));
+  }
   return d;
 }
 
@@ -368,15 +402,13 @@ vec3 planeAt(float t) {
 void drawPlane(inout vec3 col, vec2 p) {
   vec2 pos = vec2(uPlane.x * aspect, uPlane.y);
   float S = uPlaneS;
-  float pitch = uPlane.z;
-  vec2 q = rot(-pitch) * ((p - pos) / S);
-  q.x /= uSquash;   // seen at an angle while turning, the plane looks shorter
+  vec2 q = (p - pos) / S;   // the parts are already turned (projectPlane)
   float pxl = px / S;
   float d = planeSDF(q);
 
-  // navigation lights: red beacon on the fin, white strobe on the wingtip
-  vec2 tailTip = rot(pitch) * vec2(-0.585 * uSquash, 0.215) * S + pos;
-  vec2 wingTip = rot(pitch) * vec2(-0.235 * uSquash, -0.078) * S + pos;
+  // navigation lights: red beacon on the fin, white strobe on the near wingtip
+  vec2 tailTip = pj(vec3(-0.585, 0.215, 0.0)) * S + pos;
+  vec2 wingTip = pj(vec3(-0.265, -0.01, 0.62)) * S + pos;
   float beacon = pow(max(sin(uTime * 3.2), 0.0), 8.0);
   float strobe = step(0.93, fract(uTime * 0.8));
   vec3 glow = uAccent * beacon * (0.9 * smoothstep(0.012, 0.0, length(p - tailTip)) + 0.35 * exp(-pow(length(p - tailTip) / 0.025, 2.0)));
@@ -385,21 +417,31 @@ void drawPlane(inout vec3 col, vec2 p) {
 
   if (d < pxl * 2.0) {
     float a = smoothstep(pxl, -pxl, d);
-    vec2 L = rot(-pitch) * normalize(vec2(uSunPos.x * aspect, uSunPos.y) - pos);
+    vec2 L = normalize(vec2(uSunPos.x * aspect, uSunPos.y) - pos);
     // if a point nudged toward the sun is outside the body, this is a lit rim
     float litEdge = step(0.0, planeSDF(q + L * 0.016));
-    vec3 c = q.y < -0.024 ? uPlaneDark : uPlaneMid;
+    // belly: below the fuselage axis as it appears on screen
+    vec2 ax = normalize(gCap[1] - gCap[0]);
+    vec2 up = vec2(-ax.y, ax.x);
+    up *= sign(dot(up, pj(vec3(0.0, 1.0, 0.0))) + 1e-4);
+    vec3 c = dot(q - gCap[0], up) < -0.024 ? uPlaneDark : uPlaneMid;
     c = mix(c, uPlaneRim, litEdge);
 
-    // cabin windows
-    if (abs(q.x) < 0.31 && abs(q.y - 0.012) < 0.012) {
-      float wx = mod(q.x + 0.31, 0.03) - 0.015;
-      float wd = length(vec2(wx, (q.y - 0.012) * 0.9)) - 0.0065;
-      c = mix(c, uWindow, smoothstep(pxl, -pxl, wd) * 0.9);
+    // cabin windows along the side facing us (they fade out as it turns edge-on)
+    float facing = smoothstep(0.1, 0.4, (uRot * vec3(0.0, 0.0, 1.0)).z);
+    vec2 A = pj(vec3(1.0, 0.0, 0.0));
+    vec2 O = pj(vec3(-0.31, 0.012, 0.045));
+    float tw = dot(q - O, A) / dot(A, A);      // position along the cabin (body units)
+    float perp = length(q - O - A * tw);
+    if (tw > 0.0 && tw < 0.62 && perp < 0.012) {
+      float wx = (mod(tw, 0.03) - 0.015) * length(A);
+      float wd = length(vec2(wx, perp * 0.9)) - 0.0065;
+      c = mix(c, uWindow, smoothstep(pxl, -pxl, wd) * 0.9 * facing);
     }
     // cockpit windows
-    float ck = sdQuad(q, vec2(0.395, 0.016), vec2(0.385, 0.006), vec2(0.43, -0.004), vec2(0.445, 0.004));
-    c = mix(c, uPlaneDark, smoothstep(pxl, -pxl, ck));
+    float ck = sdQuad(q, pj(vec3(0.395, 0.016, 0.035)), pj(vec3(0.385, 0.006, 0.04)),
+                         pj(vec3(0.43, -0.004, 0.03)), pj(vec3(0.445, 0.004, 0.025)));
+    c = mix(c, uPlaneDark, smoothstep(pxl, -pxl, ck) * facing);
 
     // farther away, the plane fades into the haze
     c = mix(c, uHaze, uDepth * 0.5);
@@ -413,8 +455,8 @@ void contrail(inout vec3 col, vec2 p) {
   vec2 pos = vec2(uPlane.x * aspect, uPlane.y);
   for (int k = 0; k < 2; k++) {
     float fk = float(k);
-    vec2 off = vec2(-0.05 * uSquash, -0.066 + fk * 0.03);   // engine, relative to the plane
-    vec2 exNow = rot(uPlane.z) * (off * uPlaneS) + pos;
+    vec2 off = pj(vec3(-0.05, -0.066, k == 0 ? 0.18 : -0.18));   // engine, relative to the plane
+    vec2 exNow = off * uPlaneS + pos;
     float dist = exNow.x - p.x;
     if (dist < 0.0) continue;
     // The trail at this x was left some time ago (age), where the plane was then,
@@ -425,7 +467,7 @@ void contrail(inout vec3 col, vec2 p) {
     vec2 ex = exNow;
     for (int it = 0; it < 3; it++) {
       then = planeAt(uTime - age);
-      ex = rot(uPlane.z) * (off * uPlaneS / uPlaneK * then.z) + vec2(then.x * aspect, then.y);
+      ex = off * uPlaneS / uPlaneK * then.z + vec2(then.x * aspect, then.y);
       age = max(ex.x - p.x, 0.0) / AIR_SPEED;
     }
     float drift = age * AIR_SPEED;   // how far this part has drifted back
@@ -616,9 +658,21 @@ void setPlane(float clock) {
   // descending or flying off toward the horizon, nose up while climbing or coming back)
   vec2 v = planeAt(clock + 0.5).xy - planeAt(clock - 0.5).xy;
   float pitch = clamp(v.y * TILT, -0.4, 0.4) + sin(clock * 0.45) * 0.02;
-  // Turning: shortest while turning away (going) or turning back (returning)
-  float turn = sin(clock / JOURNEY_SECONDS * 6.2831853);
-  uSquash = 1.0 - TURN_SQUASH * abs(turn);
+  // Turning: the nose swings away from us while the plane flies off toward the
+  // horizon and back toward us while it returns, banking into each turn
+  float u = clock / JOURNEY_SECONDS * 6.2831853;
+  float yaw = YAW_MAX * sin(u);
+  float bank = -BANK * sin(u);   // level at the start; belly toward us while turning away
+  float cy = cos(yaw), sy = sin(yaw);
+  float cp = cos(pitch), sp = sin(pitch);
+  float cb = cos(bank), sb = sin(bank);
+  float cv = cos(VIEW_TILT), sv = sin(VIEW_TILT);
+  mat3 rYaw   = mat3(cy, 0.0, -sy,  0.0, 1.0, 0.0,  sy, 0.0, cy);
+  mat3 rPitch = mat3(cp, sp, 0.0,  -sp, cp, 0.0,  0.0, 0.0, 1.0);
+  mat3 rBank  = mat3(1.0, 0.0, 0.0,  0.0, cb, sb,  0.0, -sb, cb);
+  mat3 rView  = mat3(1.0, 0.0, 0.0,  0.0, cv, sv,  0.0, -sv, cv);
+  uRot = rView * rYaw * rPitch * rBank;
+  projectPlane();
 
   uPlaneK = now.z;
   uPlaneS = S0 * now.z;
