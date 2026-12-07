@@ -15,6 +15,10 @@
 #define PALETTE_SECONDS 5.0   // seconds between palette changes
 #define FADE_SECONDS    1.4   // cross-fade time between palettes
 #define NEAR_SPEED      2.5   // extra speed for the nearest cloud layers (1.0 = original)
+#define JOURNEY_SECONDS 30.0  // one loop: the plane flies in, then away into the distance
+#define DEPTH_FAR       9.0   // how far it flies (larger = smaller at the end)
+#define SUN_GROW        0.8   // how much the sun / moon grows as the plane flies away
+#define VANISH          vec2(0.74, 0.50)  // where it disappears (x: fraction of width, y)
 // ----------------------------------------------------------------
 
 // Values that the p5.js version passed in from JavaScript; set at the start of mainImage
@@ -27,6 +31,12 @@ vec3  uSkyTop, uSkyMid, uSkyBot, uSun, uHaze, uMount;
 vec3  uPlaneDark, uPlaneMid, uPlaneRim, uAccent, uWindow;
 vec2  uSunPos;
 float uNight;
+float uPlaneK;     // apparent scale of the plane (1 = near, smaller = farther)
+float uPlaneFade;  // plane visibility
+float uDepth;      // 0 = near, 1 = far away
+float uSunScale;   // sun / moon size multiplier
+float uWispY;      // height of the wisps (the near flight level, not the receding plane)
+float uWispS;      // size of the plane when near
 
 #define HORIZON 0.45
 
@@ -160,7 +170,7 @@ vec3 sky(vec2 p) {
 
   float d = length(p - sp);
 
-  float R = 0.055;
+  float R = 0.055 * uSunScale;
   vec3 disc = uSun;
   if (uNight > 0.5) {
     // lunar maria and craters, also in two tones
@@ -339,6 +349,7 @@ void drawPlane(inout vec3 col, vec2 p) {
   float strobe = step(0.93, fract(uTime * 0.8));
   vec3 glow = uAccent * beacon * (0.9 * smoothstep(0.012, 0.0, length(p - tailTip)) + 0.35 * exp(-pow(length(p - tailTip) / 0.025, 2.0)));
   glow += vec3(1.0) * strobe * (smoothstep(0.010, 0.0, length(p - wingTip)) + 0.5 * exp(-pow(length(p - wingTip) / 0.03, 2.0)));
+  glow *= uPlaneFade * mix(0.3, 1.0, clamp(uPlaneK, 0.0, 1.0));
 
   if (d < pxl * 2.0) {
     float a = smoothstep(pxl, -pxl, d);
@@ -358,7 +369,9 @@ void drawPlane(inout vec3 col, vec2 p) {
     float ck = sdQuad(q, vec2(0.395, 0.016), vec2(0.385, 0.006), vec2(0.43, -0.004), vec2(0.445, 0.004));
     c = mix(c, uPlaneDark, smoothstep(pxl, -pxl, ck));
 
-    col = mix(col, c, a);
+    // farther away, the plane fades into the haze
+    c = mix(c, uHaze, uDepth * 0.65);
+    col = mix(col, c, a * uPlaneFade);
   }
   col += glow;
 }
@@ -374,14 +387,14 @@ void contrail(inout vec3 col, vec2 p) {
     if (dist < 0.0) continue;
     float xa = p.x + uTime * 0.25;  // left behind in the air
     float yc = ex.y + (noise2(vec2(xa * 3.0, fk * 5.0)) - 0.5) * dist * 0.06 + dist * 0.01;
-    float w = 0.004 + dist * 0.022;
+    float w = (0.004 + dist * 0.022) * mix(0.35, 1.0, clamp(uPlaneK, 0.0, 1.0));
     float fade = 1.0 - smoothstep(0.2, 1.6, dist);
     float cov = (1.0 - abs(p.y - yc) / w) * fade;
     cov += (fbm(vec2(xa * 14.0, p.y * 40.0) + fk, 3) - 0.5) * smoothstep(0.0, 0.4, dist) * 1.2;
     float m1 = step(0.12, cov);
     float m2 = step(0.5, cov);
     vec3 cc = mix(mix(uR5, uSkyBot, 0.35), mix(uR5, uSun, 0.6), m2);
-    col = mix(col, cc, m1 * (0.95 - fk * 0.35));
+    col = mix(col, cc, m1 * (0.95 - fk * 0.35) * uPlaneFade);
   }
 }
 
@@ -392,7 +405,7 @@ void wisps(inout vec3 col, vec2 p, float yOff, float width, float speed, float s
   // they come in sparse groups along x
   float env = smoothstep(0.45, 0.75, noise2(vec2(x * 0.45, seed)));
   if (env <= 0.0) return;
-  float band = exp(-pow((p.y - uPlane.y - yOff) / width, 2.0));
+  float band = exp(-pow((p.y - uWispY - yOff) / width, 2.0));
   // thin streaks stretched horizontally
   float dns = fbm(vec2(x * 2.4, p.y * 14.0) + seed * 3.7, 5) * band;
   float th = mix(1.0, 0.5, env) - jitter(vec2(x, p.y), seed + 21.0);
@@ -570,7 +583,26 @@ void setPlane(float clock) {
   }
   float bob = sin(clock * 0.6) * 0.006;
   float pitch = clamp(vel * 1.6 * 6.0, -0.18, 0.18) + sin(clock * 0.45) * 0.02;
-  uPlane = vec3(x, y + bob, pitch);
+  uWispY = y;
+  uWispS = uPlaneS;
+
+  // Journey: the plane slides in from the left, close to us, then flies away
+  // toward VANISH. Perspective: the farther (d), the smaller (1 / (1 + d))
+  // and the closer to the vanishing point.
+  float f = fract(clock / JOURNEY_SECONDS);
+  float e = smoothstep(0.0, 0.2, f);    // flying in
+  float r = smoothstep(0.2, 0.97, f);   // flying away
+  float d = mix(-0.35, 0.0, e) + DEPTH_FAR * r * r;
+  float ks = 1.0 / (1.0 + d);
+  vec2 pos = VANISH + (vec2(x, y + bob) - VANISH) * ks;
+  pos.x -= 0.9 * (1.0 - e) * (1.0 - e);
+  uPlaneK = ks;
+  uPlaneS *= ks;
+  uPlane = vec3(pos, pitch * mix(0.3, 1.0, min(ks, 1.0)));
+  uDepth = r;
+  uPlaneFade = 1.0 - smoothstep(0.9, 0.98, f);
+  // the sun grows while the plane flies away, and shrinks back while the next one flies in
+  uSunScale = 1.0 + SUN_GROW * (f < 0.2 ? 1.0 - e : r);
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
@@ -609,9 +641,11 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   contrail(col, p);
   drawPlane(col, p);
   // foreground wisps only below the plane
+  // (once the plane is far away, they may pass in front of it)
   float below = 1.0 - smoothstep(uPlane.y - uPlaneS * 0.30, uPlane.y - uPlaneS * 0.18, p.y);
+  below = mix(below, 1.0, uDepth);
   vec3 fgw = col;
-  wisps(fgw, p, -uPlaneS * 0.48, 0.035, 1.1, 9.0, 0.95);
+  wisps(fgw, p, -uWispS * 0.48, 0.035, 1.1, 9.0, 0.95);
   col = mix(col, fgw, below);
 
   cloudLayer(col, p, 0.060, 0.140, 1.15, 0.240 * NEAR_SPEED, 0.0,  79.0, 0.0);
