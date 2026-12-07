@@ -15,10 +15,13 @@
 #define PALETTE_SECONDS 5.0   // seconds between palette changes
 #define FADE_SECONDS    1.4   // cross-fade time between palettes
 #define NEAR_SPEED      2.5   // extra speed for the nearest cloud layers (1.0 = original)
-#define JOURNEY_SECONDS 30.0  // one loop: the plane flies in, then away into the distance
-#define DEPTH_FAR       9.0   // how far it flies (larger = smaller at the end)
-#define SUN_GROW        0.8   // how much the sun / moon grows as the plane flies away
-#define VANISH          vec2(0.74, 0.50)  // where it disappears (x: fraction of width, y)
+#define JOURNEY_SECONDS 30.0  // one loop: the plane flies off into the distance and comes back
+#define DEPTH_FAR       3.5   // how far it flies (larger = smaller when farthest)
+#define SUN_GROW        0.8   // how much the sun / moon grows while the plane is far
+#define VANISH          vec2(0.74, 0.50)  // the point it heads for (x: fraction of width, y)
+#define TILT            20.0  // how much the plane tilts toward where it is heading
+#define TURN_SQUASH     0.3   // how much shorter the plane looks while turning away / back
+#define AIR_SPEED       0.25  // how fast the contrail is left behind
 // ----------------------------------------------------------------
 
 // Values that the p5.js version passed in from JavaScript; set at the start of mainImage
@@ -32,8 +35,9 @@ vec3  uPlaneDark, uPlaneMid, uPlaneRim, uAccent, uWindow;
 vec2  uSunPos;
 float uNight;
 float uPlaneK;     // apparent scale of the plane (1 = near, smaller = farther)
-float uPlaneFade;  // plane visibility
-float uDepth;      // 0 = near, 1 = far away
+float uSquash;     // length factor of the plane (< 1 while turning)
+float uLayoutX;    // x of the plane when near (fraction of width)
+float uDepth;      // 0 = near, 1 = farthest
 float uSunScale;   // sun / moon size multiplier
 float uWispY;      // height of the wisps (the near flight level, not the receding plane)
 float uWispS;      // size of the plane when near
@@ -334,22 +338,50 @@ float planeSDF(vec2 q) {
   return d;
 }
 
+// True once the mouse has been dragged (a plain click does not count).
+// iMouse.xy is the last drag position, abs(iMouse.zw) where the press started.
+bool dragged() {
+  return length(iMouse.xy - abs(iMouse.zw)) > 4.0;
+}
+
+// Flight level: the dragged height, otherwise a slow drift up and down
+float baseY(float t) {
+  if (dragged()) return mix(0.5, 0.82, clamp(iMouse.y / iResolution.y, 0.0, 1.0));
+  return 0.64 + 0.07 * sin(t * 0.11) + 0.03 * sin(t * 0.27 + 1.3) + sin(t * 0.6) * 0.006;
+}
+
+// How far the plane is at time t: 0 at the start, DEPTH_FAR halfway, then back
+float planeDepth(float t) {
+  return DEPTH_FAR * (0.5 - 0.5 * cos(t / JOURNEY_SECONDS * 6.2831853));
+}
+
+// Where the plane is at time t: xy = position (x as a fraction of width), z = apparent scale.
+// Perspective: the farther, the smaller (1 / (1 + depth)) and the closer to VANISH.
+// It drifts a little sideways while away, so it comes back along a different line.
+vec3 planeAt(float t) {
+  float ks = 1.0 / (1.0 + planeDepth(t));
+  float side = 0.10 * sin(t / JOURNEY_SECONDS * 6.2831853);
+  vec2 near = vec2(uLayoutX + side, baseY(t));
+  return vec3(VANISH + (near - VANISH) * ks, ks);
+}
+
 void drawPlane(inout vec3 col, vec2 p) {
   vec2 pos = vec2(uPlane.x * aspect, uPlane.y);
   float S = uPlaneS;
   float pitch = uPlane.z;
   vec2 q = rot(-pitch) * ((p - pos) / S);
+  q.x /= uSquash;   // seen at an angle while turning, the plane looks shorter
   float pxl = px / S;
   float d = planeSDF(q);
 
   // navigation lights: red beacon on the fin, white strobe on the wingtip
-  vec2 tailTip = rot(pitch) * vec2(-0.585, 0.215) * S + pos;
-  vec2 wingTip = rot(pitch) * vec2(-0.235, -0.078) * S + pos;
+  vec2 tailTip = rot(pitch) * vec2(-0.585 * uSquash, 0.215) * S + pos;
+  vec2 wingTip = rot(pitch) * vec2(-0.235 * uSquash, -0.078) * S + pos;
   float beacon = pow(max(sin(uTime * 3.2), 0.0), 8.0);
   float strobe = step(0.93, fract(uTime * 0.8));
   vec3 glow = uAccent * beacon * (0.9 * smoothstep(0.012, 0.0, length(p - tailTip)) + 0.35 * exp(-pow(length(p - tailTip) / 0.025, 2.0)));
   glow += vec3(1.0) * strobe * (smoothstep(0.010, 0.0, length(p - wingTip)) + 0.5 * exp(-pow(length(p - wingTip) / 0.03, 2.0)));
-  glow *= uPlaneFade * mix(0.3, 1.0, clamp(uPlaneK, 0.0, 1.0));
+  glow *= mix(0.3, 1.0, clamp(uPlaneK, 0.0, 1.0));
 
   if (d < pxl * 2.0) {
     float a = smoothstep(pxl, -pxl, d);
@@ -370,8 +402,8 @@ void drawPlane(inout vec3 col, vec2 p) {
     c = mix(c, uPlaneDark, smoothstep(pxl, -pxl, ck));
 
     // farther away, the plane fades into the haze
-    c = mix(c, uHaze, uDepth * 0.65);
-    col = mix(col, c, a * uPlaneFade);
+    c = mix(c, uHaze, uDepth * 0.5);
+    col = mix(col, c, a);
   }
   col += glow;
 }
@@ -379,22 +411,34 @@ void drawPlane(inout vec3 col, vec2 p) {
 // Contrail: trails behind the engine, widening and breaking up with distance
 void contrail(inout vec3 col, vec2 p) {
   vec2 pos = vec2(uPlane.x * aspect, uPlane.y);
-  float S = uPlaneS;
   for (int k = 0; k < 2; k++) {
     float fk = float(k);
-    vec2 ex = rot(uPlane.z) * (vec2(-0.05, -0.066 + fk * 0.03) * S) + pos;
-    float dist = ex.x - p.x;
+    vec2 off = vec2(-0.05 * uSquash, -0.066 + fk * 0.03);   // engine, relative to the plane
+    vec2 exNow = rot(uPlane.z) * (off * uPlaneS) + pos;
+    float dist = exNow.x - p.x;
     if (dist < 0.0) continue;
-    float xa = p.x + uTime * 0.25;  // left behind in the air
-    float yc = ex.y + (noise2(vec2(xa * 3.0, fk * 5.0)) - 0.5) * dist * 0.06 + dist * 0.01;
-    float w = (0.004 + dist * 0.022) * mix(0.35, 1.0, clamp(uPlaneK, 0.0, 1.0));
-    float fade = 1.0 - smoothstep(0.2, 1.6, dist);
+    // The trail at this x was left some time ago (age), where the plane was then,
+    // and has since drifted back with the air. So it follows the plane's path:
+    // when the plane descends or flies away, the trail slants after it.
+    float age = dist / AIR_SPEED;
+    vec3 then = vec3(0.0);
+    vec2 ex = exNow;
+    for (int it = 0; it < 3; it++) {
+      then = planeAt(uTime - age);
+      ex = rot(uPlane.z) * (off * uPlaneS / uPlaneK * then.z) + vec2(then.x * aspect, then.y);
+      age = max(ex.x - p.x, 0.0) / AIR_SPEED;
+    }
+    float drift = age * AIR_SPEED;   // how far this part has drifted back
+    float xa = p.x + uTime * AIR_SPEED;  // left behind in the air
+    float yc = ex.y + (noise2(vec2(xa * 3.0, fk * 5.0)) - 0.5) * drift * 0.06 + drift * 0.01;
+    float w = (0.004 + drift * 0.022) * mix(0.35, 1.0, clamp(then.z, 0.0, 1.0));
+    float fade = 1.0 - smoothstep(0.2, 1.6, drift);
     float cov = (1.0 - abs(p.y - yc) / w) * fade;
-    cov += (fbm(vec2(xa * 14.0, p.y * 40.0) + fk, 3) - 0.5) * smoothstep(0.0, 0.4, dist) * 1.2;
+    cov += (fbm(vec2(xa * 14.0, p.y * 40.0) + fk, 3) - 0.5) * smoothstep(0.0, 0.4, drift) * 1.2;
     float m1 = step(0.12, cov);
     float m2 = step(0.5, cov);
     vec3 cc = mix(mix(uR5, uSkyBot, 0.35), mix(uR5, uSun, 0.6), m2);
-    col = mix(col, cc, m1 * (0.95 - fk * 0.35) * uPlaneFade);
+    col = mix(col, cc, m1 * (0.95 - fk * 0.35));
   }
 }
 
@@ -558,51 +602,30 @@ void setPalette(float t) {
   uNight = mix(A.night, B.night, e);
 }
 
-// True once the mouse has been dragged (a plain click does not count).
-// iMouse.xy is the last drag position, abs(iMouse.zw) where the press started.
-bool dragged() {
-  return length(iMouse.xy - abs(iMouse.zw)) > 4.0;
-}
-
-// Plane: position and size follow the aspect ratio; altitude follows a drag, otherwise it drifts slowly
+// Plane: size and near position follow the aspect ratio; then it follows planeAt()
 void setPlane(float clock) {
   float asp = iResolution.x / iResolution.y;
   float k = clamp((asp - 0.6) / (1.5 - 0.6), 0.0, 1.0);
-  float x = mix(0.56, 0.4, k);
-  uPlaneS = min(0.36, 0.68 * asp);
+  uLayoutX = mix(0.56, 0.4, k);
+  float S0 = min(0.36, 0.68 * asp);
+  uWispY = baseY(clock);
+  uWispS = S0;
 
-  float y, vel;
-  if (dragged()) {
-    // dragged height (higher on screen = higher altitude)
-    y = mix(0.5, 0.82, clamp(iMouse.y / iResolution.y, 0.0, 1.0));
-    vel = 0.0;
-  } else {
-    // slow altitude drift; pitch follows the climb / descent rate
-    y   = 0.64 + 0.07 * sin(clock * 0.11) + 0.03 * sin(clock * 0.27 + 1.3);
-    vel = 0.07 * 0.11 * cos(clock * 0.11) + 0.03 * 0.27 * cos(clock * 0.27 + 1.3);
-  }
-  float bob = sin(clock * 0.6) * 0.006;
-  float pitch = clamp(vel * 1.6 * 6.0, -0.18, 0.18) + sin(clock * 0.45) * 0.02;
-  uWispY = y;
-  uWispS = uPlaneS;
+  vec3 now = planeAt(clock);
+  // Heading: tilt toward where the plane is going on screen (nose down while
+  // descending or flying off toward the horizon, nose up while climbing or coming back)
+  vec2 v = planeAt(clock + 0.5).xy - planeAt(clock - 0.5).xy;
+  float pitch = clamp(v.y * TILT, -0.4, 0.4) + sin(clock * 0.45) * 0.02;
+  // Turning: shortest while turning away (going) or turning back (returning)
+  float turn = sin(clock / JOURNEY_SECONDS * 6.2831853);
+  uSquash = 1.0 - TURN_SQUASH * abs(turn);
 
-  // Journey: the plane slides in from the left, close to us, then flies away
-  // toward VANISH. Perspective: the farther (d), the smaller (1 / (1 + d))
-  // and the closer to the vanishing point.
-  float f = fract(clock / JOURNEY_SECONDS);
-  float e = smoothstep(0.0, 0.2, f);    // flying in
-  float r = smoothstep(0.2, 0.97, f);   // flying away
-  float d = mix(-0.35, 0.0, e) + DEPTH_FAR * r * r;
-  float ks = 1.0 / (1.0 + d);
-  vec2 pos = VANISH + (vec2(x, y + bob) - VANISH) * ks;
-  pos.x -= 0.9 * (1.0 - e) * (1.0 - e);
-  uPlaneK = ks;
-  uPlaneS *= ks;
-  uPlane = vec3(pos, pitch * mix(0.3, 1.0, min(ks, 1.0)));
-  uDepth = r;
-  uPlaneFade = 1.0 - smoothstep(0.9, 0.98, f);
-  // the sun grows while the plane flies away, and shrinks back while the next one flies in
-  uSunScale = 1.0 + SUN_GROW * (f < 0.2 ? 1.0 - e : r);
+  uPlaneK = now.z;
+  uPlaneS = S0 * now.z;
+  uPlane = vec3(now.xy, pitch);
+  uDepth = planeDepth(clock) / DEPTH_FAR;
+  // the sun / moon grows while the plane is far away
+  uSunScale = 1.0 + SUN_GROW * uDepth;
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
