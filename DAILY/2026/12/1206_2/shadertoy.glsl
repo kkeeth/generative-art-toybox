@@ -2,32 +2,29 @@
 //  terminator
 //
 //  A day/night border lies across a sea of clouds.
-//  On the day side the sun is in the sky; on the night side the sun is
-//  BENEATH the cloud sea, lighting the clouds from below and sending
-//  shafts of light up through the gaps.
-//  Mouse: click / drag horizontally to move the border (left = day, right = night).
+//  On the day side the sun is in the sky, sinking lower and redder
+//  toward the border. On the night side the sun is BENEATH the cloud
+//  sea: the clouds glow from below and shafts of light rise through
+//  the gaps into the night sky.
 //
-//  雲海の上に、昼と夜の境界線が横たわっている。
-//  昼の側では太陽が空にあり、境界に近づくほど低く、赤くなる。
-//  夜の側では太陽が雲海の「下」にある。雲は下から照らされて光り、
-//  切れ間からは光の柱が夜空へ立ちのぼる。
-//  マウス：クリック / 横にドラッグで境界線を動かす（左 = 昼 / 右 = 夜）
+//  Drag horizontally to move the border (left = day, right = night).
+//  The colour of the sun below cycles every few seconds.
 // ---------------------------------------------------------------
 
-// ---- 調整つまみ -------------------------------------------------
-#define MARCH_STEPS   180    // 雲の中を進む回数。重いときは 120 くらいに
-#define SWEEP_SECONDS 70.0   // 境界線が一往復する秒数
-#define COLOR_SECONDS 16.0   // 雲の下の太陽の色が切り替わる間隔
-#define UNDER_POWER   2.6    // 雲の下の太陽の強さ
-const float uCoverage = 0.6; // 雲の量。下げると切れ間（光の柱）が増える
-const float uSpeed    = 0.9; // 雲の上を進む速さ
+// ---- Settings -------------------------------------------------
+#define MARCH_STEPS   180    // raymarch steps through the clouds; lower to ~120 if slow
+#define SWEEP_SECONDS 70.0   // seconds for one back-and-forth sweep of the border
+#define COLOR_SECONDS 16.0   // seconds between colour changes of the sun below
+#define UNDER_POWER   2.6    // brightness of the sun below
+const float uCoverage = 0.6; // cloud amount; lower it for more gaps (and more light shafts)
+const float uSpeed    = 0.9; // flight speed over the clouds
 // ----------------------------------------------------------------
 
-// p5.js 版では JS から渡していた値。mainImage の最初で決める
+// Values that the p5.js version passed in from JavaScript; set at the start of mainImage
 #define uRes iResolution.xy
 float uTime;
-float uBorder;     // 境界線の向き（ラジアン）
-vec3  uUnderCol;   // 雲の下の太陽の色 × 強さ
+float uBorder;     // border direction (radians)
+vec3  uUnderCol;   // colour x brightness of the sun below
 
 #define CLOUD_BOT   0.0
 #define CLOUD_TOP   4.0
@@ -35,11 +32,11 @@ vec3  uUnderCol;   // 雲の下の太陽の色 × 強さ
 #define MAX_DIST  170.0
 #define EXTINCTION  3.2
 
-vec3 sunDir;      // lightMarch が見る光源の方向（その都度入れ替える）
-vec3 underSrc;    // 雲の下の太陽の方向（下向き）
-vec2 pivot;       // 境界線が通る点
-vec2 bNormal;     // 境界線の法線（夜の側を向く）
-vec2 bDir;        // 境界線の向き
+vec3 sunDir;      // light direction used by lightMarch (swapped per light)
+vec3 underSrc;    // direction to the sun below (pointing down)
+vec2 pivot;       // a point on the border
+vec2 bNormal;     // border normal (pointing to the night side)
+vec2 bDir;        // border direction
 
 // ---- noise ----------------------------------------------------
 float hash13(vec3 p3) {
@@ -101,10 +98,10 @@ float fbm2(vec2 p, int oct) {
   return s / w;
 }
 
-// ---- 雲のかたち -----------------------------------------------
-// 雲は「粒（パフ）」の集まりとして作る。
-// 大・中・小の楕円体をセルごとにばら撒き、なめらかに結合する。
-// どこに粒が集まるかは、大きなスケールの「群れ」の場で決める。
+// ---- Cloud shapes ---------------------------------------------
+// Clouds are built from puffs:
+// large, medium and small ellipsoids scattered per cell and smoothly blended.
+// Where puffs gather is decided by a large-scale clustering field.
 
 vec4 hash42(vec2 p) {
   vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099));
@@ -112,7 +109,7 @@ vec4 hash42(vec2 p) {
   return fract((p4.xxyz + p4.yzzw) * p4.zywx);
 }
 
-// 群れの濃さ（0 = 粒がまばら / 1 = 粒が密集して大きな塊になる）
+// Cluster density (0 = sparse puffs / 1 = puffs merge into big masses)
 float coverage(vec2 xz, int oct) {
   float c = fbm2(xz * 0.03 + vec2(13.1, 7.7), oct);
   return clamp((c - 0.5) * 2.6 + (uCoverage - 0.5) * 1.6 + 0.5, 0.0, 1.0);
@@ -123,7 +120,7 @@ float smin(float a, float b, float k) {
   return min(a, b) - h * h * k * 0.25;
 }
 
-// 一階層ぶんの粒。戻り値は雲の表面までのおおよその距離
+// One layer of puffs; returns the approximate distance to the cloud surface
 float puffLayer(vec3 p, float cell, float seed, float prob,
                 vec2 rxR, vec2 ryR, vec2 cyR, float k) {
   vec2 id = floor(p.xz / cell);
@@ -132,7 +129,7 @@ float puffLayer(vec3 p, float cell, float seed, float prob,
     for (int i = -1; i <= 1; i++) {
       vec2 cid = id + vec2(float(i), float(j));
       vec4 h = hash42(cid + seed);
-      // 群れが薄い場所では、粒は消えるのではなく小さくなっていく
+      // in thin areas, puffs shrink rather than vanish
       float s = smoothstep(h.w - 0.12, h.w + 0.12, prob);
       if (s <= 0.0) continue;
       vec2 cxz = (cid + 0.2 + 0.6 * h.xy) * cell;
@@ -143,7 +140,7 @@ float puffLayer(vec3 p, float cell, float seed, float prob,
       float ry = mix(ryR.x, ryR.y, h2) * sz;
       float cy = mix(cyR.x, cyR.y, h3 * h3);
       vec3 q = p - vec3(cxz.x, cy, cxz.y);
-      // 底は平たく、上はふくらむ
+      // flat bottom, puffy top
       float ryy = q.y > 0.0 ? ry : ry * 0.45;
       q /= vec3(rx, ryy, rx);
       float e = (length(q) - 1.0) * min(rx, ryy);
@@ -153,11 +150,11 @@ float puffLayer(vec3 p, float cell, float seed, float prob,
   return d;
 }
 
-// 粒の集まり全体の距離場。lod = true で小さな粒まで含める
+// Distance field of all puffs; lod = true includes the small ones
 float cloudSDF(vec3 p, float cov, bool lod) {
-  float pBig = smoothstep(0.45, 0.9, cov) * 0.85;   // 大きな塊は密な場所にだけ
+  float pBig = smoothstep(0.45, 0.9, cov) * 0.85;   // big masses only where dense
   float pMid = 0.18 + 0.75 * cov;
-  float pSml = 0.32 + 0.6 * cov;                     // 小さな粒はどこにでも少し
+  float pSml = 0.32 + 0.6 * cov;                     // a few small puffs everywhere
   float d = puffLayer(p, 11.0, 1.7, pBig, vec2(0.40, 0.65), vec2(1.6, 2.7), vec2(0.6, 1.0), 2.4);
   d = smin(d, puffLayer(p, 4.6, 7.3, pMid, vec2(0.36, 0.60), vec2(0.9, 1.6), vec2(0.4, 1.3), 1.2), 1.2);
   if (lod) {
@@ -168,7 +165,7 @@ float cloudSDF(vec3 p, float cov, bool lod) {
 
 #define NOISE_AMP 0.55
 
-// 距離場から密度へ。表面をノイズでうねらせ、縁を丸いこぶ状に削る
+// Distance field to density: noise ripples the surface and carves rounded bumps into the edges
 float densityFromSDF(vec3 p, float sdf, bool detail) {
   float y01 = (p.y - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT);
   if (y01 < 0.0 || y01 > 1.0) return 0.0;
@@ -191,7 +188,7 @@ float hg(float c, float g) {
   return (1.0 - g2) / (4.0 * 3.14159 * pow(1.0 + g2 - 2.0 * g * c, 1.5));
 }
 
-// 光源の方向へ進み、雲の層を抜けるまでの光学的厚み
+// Optical depth toward the light until leaving the cloud layer
 float lightMarch(vec3 p, float cov) {
   float od = 0.0;
   float stepL = 0.14;
@@ -205,33 +202,33 @@ float lightMarch(vec3 p, float cov) {
   return od;
 }
 
-// ---- 昼と夜 ---------------------------------------------------
-// 地面（雲海）の上の点が、どれだけ昼の側か（1 = 昼 / 0 = 夜）
+// ---- Day and night --------------------------------------------
+// How much a point on the cloud sea is on the day side (1 = day / 0 = night)
 float dayAt(vec2 xz) {
   float s = dot(xz - pivot, bNormal);
   return smoothstep(6.0, -6.0, s);
 }
 
-// 太陽の高さ用のゆるやかな昼の度合い：境界から離れるほど太陽が高い
+// A wider day factor for sun height: the farther from the border, the higher the sun
 float sunK(vec2 xz) {
   float s = dot(xz - pivot, bNormal);
   return smoothstep(2.0, -45.0, s);
 }
 
-// 空の方向が、どれだけ昼の側か。境界線は地平線の消失点からまっすぐ空へ伸びる
+// How much a sky direction is on the day side; the border rises straight up from its vanishing point
 float daySky(vec3 rd) {
   vec2 h = normalize(rd.xz + 1e-5);
   float s = dot(h, bNormal);
-  float w = 0.05 + max(rd.y, 0.0) * 0.9;   // 地平線ではくっきり、上空ほどぼんやり
+  float w = 0.05 + max(rd.y, 0.0) * 0.9;   // sharp at the horizon, softer overhead
   return smoothstep(w, -w, s);
 }
 
-// 境界のあたり（夕焼けの帯）
+// Near the border (the sunset band)
 float twilight(float dk) {
   return 1.0 - abs(dk * 2.0 - 1.0);
 }
 
-// 昼の側の太陽：境界に近いほど低く、赤い
+// Day-side sun: lower and redder near the border
 vec3 daySunDir(float dk) {
   float el = mix(0.02, 0.42, smoothstep(0.0, 1.0, dk));
   float az = atan(bDir.x, bDir.y) - 0.65;
@@ -241,7 +238,7 @@ vec3 daySunCol(float dk) {
   return mix(vec3(1.0, 0.42, 0.18) * 2.6, vec3(1.0, 0.94, 0.86) * 3.3, smoothstep(0.2, 0.95, dk));
 }
 
-// ---- 空 -------------------------------------------------------
+// ---- Sky ------------------------------------------------------
 vec3 stars(vec3 rd) {
   if (rd.y <= 0.0) return vec3(0.0);
   vec3 p = rd * 130.0;
@@ -269,16 +266,16 @@ vec3 sky(vec3 rd) {
 
   vec3 zen = mix(vec3(0.004, 0.006, 0.02), vec3(0.11, 0.28, 0.70), dk);
   vec3 hor = mix(vec3(0.02, 0.025, 0.06), vec3(0.66, 0.80, 0.96), dk);
-  // 境界の帯は夕焼け
+  // sunset colours along the border
   zen = mix(zen, vec3(0.10, 0.07, 0.20), tw * 0.6);
   hor = mix(hor, vec3(1.0, 0.45, 0.25), tw * 0.9);
-  // 夜の側の地平線は、雲の下の太陽で下からほのかに染まる
+  // the night-side horizon is faintly tinted by the sun below
   hor += uUnderCol * 0.05 * (1.0 - dk);
 
   vec3 c = mix(hor, zen, 1.0 - exp(-h * mix(9.0, 5.0, dk)));
   c += stars(rd) * (1.0 - dk);
 
-  // 昼の太陽
+  // the day sun
   vec3 sd = daySunDir(1.0);
   float s = max(dot(rd, sd), 0.0);
   c += daySunCol(1.0) * dk * (0.025 * pow(s, 4.0) + 0.14 * pow(s, 40.0) + 0.6 * pow(s, 600.0));
@@ -290,19 +287,19 @@ vec3 hazeColor(vec3 rd) {
   vec3 hd = normalize(vec3(rd.x, 0.015, rd.z));
   float dk = daySky(hd);
   vec3 c = sky(hd);
-  // 昼は光を受けた遠くの雲海、夜は下から光る遠くの雲海
+  // distant cloud sea: sunlit by day, glowing from below by night
   c = mix(c, c * 0.85 + daySunCol(dk) * 0.12, 0.5 * dk);
   c += uUnderCol * 0.035 * (1.0 - dk);
   return c;
 }
 
-// ---- 雲の下 ---------------------------------------------------
-// 昼の側は海、夜の側は雲の下で輝く太陽そのもの
+// ---- Below the clouds -----------------------------------------
+// Ocean on the day side; on the night side, the sun itself shining below the clouds
 vec3 below(vec3 ro, vec3 rd, float t) {
   vec3 p = ro + rd * t;
   float dk = dayAt(p.xz);
 
-  // 海（昼）
+  // ocean (day)
   vec2 w = p.xz * 1.6;
   float e = 0.05;
   float h0 = fbm2(w + uTime * 0.25, 3);
@@ -318,15 +315,15 @@ vec3 below(vec3 ro, vec3 rd, float t) {
   float depth = (CLOUD_BOT - OCEAN_Y) / max(-rd.y, 0.05);
   sea = mix(vec3(0.05, 0.09, 0.16), sea, exp(-depth * 0.02));
 
-  // 雲の下の太陽（夜）：のぞき込む向きが太陽に近いほどまぶしい
+  // sun below (night): brighter the closer we look toward it
   float g = max(dot(rd, underSrc), 0.0);
   vec3 glow = uUnderCol * (0.28 + 0.9 * pow(g, 3.0) + 5.0 * pow(g, 40.0));
 
   return mix(glow, sea, dk);
 }
 
-// 夜の空気に立ちのぼる光の柱：
-// 空気中の点から雲の下の太陽の方へたどり、雲に遮られていなければ光っている
+// Light shafts rising into the night air:
+// a point is lit if the path from it toward the sun below is not blocked by cloud
 vec3 lightShafts(vec3 ro, vec3 rd, float tEnd, float dither) {
   vec3 acc = vec3(0.0);
   float t = 0.4 + dither * 0.8;
@@ -339,7 +336,7 @@ vec3 lightShafts(vec3 ro, vec3 rd, float tEnd, float dither) {
       vec3 pc = q + underSrc * ((1.2 - q.y) / underSrc.y);
       float sdf = cloudSDF(pc, coverage(pc.xz, 2), false);
       float lit = smoothstep(0.0, 1.4, sdf);
-      float fall = exp(-max(q.y - CLOUD_TOP, 0.0) * 0.32);   // 高くなるほど薄れる
+      float fall = exp(-max(q.y - CLOUD_TOP, 0.0) * 0.32);   // fades with height
       acc += uUnderCol * lit * nk * fall * dt * 0.05;
     }
     t += dt;
@@ -347,12 +344,18 @@ vec3 lightShafts(vec3 ro, vec3 rd, float tEnd, float dither) {
   return acc;
 }
 
-// ---- 仕上げ ---------------------------------------------------
+// ---- Finishing ------------------------------------------------
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
-// 雲の下の太陽の色：金 → 紅 → 蒼 → 菫 と巡る
+// True once the mouse has been dragged (a plain click does not count).
+// iMouse.xy is the last drag position, abs(iMouse.zw) where the press started.
+bool dragged() {
+  return length(iMouse.xy - abs(iMouse.zw)) > 4.0;
+}
+
+// Colour of the sun below: gold -> red -> blue -> violet
 vec3 underPalette(int i) {
   if (i == 0) return vec3(1.0, 0.62, 0.24);
   if (i == 1) return vec3(1.0, 0.28, 0.16);
@@ -364,21 +367,21 @@ vec3 underColor(float t) {
   float k = t / COLOR_SECONDS;
   int i0 = int(mod(floor(k), 4.0));
   int i1 = int(mod(floor(k) + 1.0, 4.0));
-  float e = smoothstep(0.85, 1.0, fract(k));   // 切り替わりの最後の 15% でフェード
+  float e = smoothstep(0.85, 1.0, fract(k));   // cross-fade over the last 15% of each period
   return mix(underPalette(i0), underPalette(i1), e) * UNDER_POWER;
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   uTime = iTime;
-  // 境界線：クリック（ドラッグ）するとマウスの横位置で固定。触るまではゆっくり往復する
+  // border: follows a horizontal drag; until then it sweeps slowly back and forth
   float g = 0.5 + 0.5 * sin(iTime * 6.2831853 / SWEEP_SECONDS);
-  if (iMouse.x > 0.0) g = clamp(iMouse.x / iResolution.x, 0.0, 1.0);
+  if (dragged()) g = clamp(iMouse.x / iResolution.x, 0.0, 1.0);
   uBorder = mix(0.75, -0.75, g);
   uUnderCol = underColor(iTime);
 
   vec2 uv = (fragCoord - 0.5 * uRes) / uRes.y * 2.0;
 
-  // カメラ：雲海の上をゆっくり進む
+  // camera: slowly gliding over the cloud sea
   float tt = uTime;
   vec3 ro = vec3(sin(tt * 0.05) * 3.0, 7.2 + sin(tt * 0.13) * 0.25, tt * uSpeed);
   float yaw   = sin(tt * 0.031) * 0.05;
@@ -388,7 +391,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec3 up = cross(fw, rt);
   vec3 rd = normalize(uv.x * rt + uv.y * up + 2.0 * fw);
 
-  // 境界線：カメラの少し先を通り、uBorder の向きに地平線まで伸びる
+  // border: passes a little ahead of the camera and runs to the horizon along uBorder
   pivot = vec2(ro.x, ro.z + 35.0);
   bDir = vec2(sin(uBorder), cos(uBorder));
   bNormal = vec2(bDir.y, -bDir.x);
@@ -399,7 +402,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec3 bg = sky(rd);
   vec3 col = vec3(0.0);
   float T = 1.0;
-  float tAir = 60.0;   // 光の柱を探す距離
+  float tAir = 60.0;   // how far to look for light shafts
 
   if (rd.y < 0.0) {
     float tEnter = (CLOUD_TOP - ro.y) / rd.y;
@@ -435,7 +438,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
           float dk = dayAt(p.xz);
           vec3 S = vec3(0.0);
 
-          // 昼：上からの太陽
+          // day: sun from above
           if (dk > 0.01) {
             float sk = sunK(p.xz);
             sunDir = daySunDir(sk);
@@ -447,14 +450,14 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             vec3 amb = mix(ambDay * 0.2, ambDay, y01) * (0.55 + 0.45 * powder);
             S += dk * (daySunCol(sk) * ms * 5.5 * mix(0.5, 1.0, powder) + amb * mix(0.55, 1.0, sk));
           }
-          // 夜：雲の下の太陽。雲は内側から、下ほど強く光る
+          // night: sun from below; clouds glow from inside, stronger toward the bottom
           if (dk < 0.99) {
             sunDir = underSrc;
             float od = lightMarch(p, cov) * EXTINCTION;
             float ms = exp(-od) * 0.45
                      + 0.10 * exp(-od * 0.3)
                      + 0.02 * exp(-od * 0.08);
-            float rim = (1.0 - powder) * (1.0 - y01) * 0.8;          // 縁の薄いところほど透けて光る
+            float rim = (1.0 - powder) * (1.0 - y01) * 0.8;          // thin edges let more light through
             S += (1.0 - dk) * (uUnderCol * ms * (2.6 + rim * 4.0) + ambNight * (0.4 + 0.6 * y01));
           }
 
@@ -468,7 +471,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         t += dt;
       }
 
-      // 空気遠近
+      // aerial perspective
       float tf = tFirst < 0.0 ? tEnter : tFirst;
       float fog = exp(-pow(tf / (MAX_DIST * 0.5), 2.0));
       col = mix(haze * (1.0 - T), col, fog);

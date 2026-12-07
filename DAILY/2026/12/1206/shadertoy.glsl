@@ -2,29 +2,25 @@
 //  above the cloud sea
 //
 //  An airliner flying over a sea of clouds.
-//  Flat, posterized cloud layers scroll at different speeds (parallax);
-//  colour edges are wobbled with noise for a paper-cut look.
+//  Flat, posterized cloud layers scroll at different speeds (parallax),
+//  and the colour edges are wobbled with noise for a paper-cut look.
 //  Inspired by the techniques of "up in the cloud sea" by mdb.
-//  Mouse: click / drag vertically to set the plane's altitude.
-//  The palette cycles every few seconds.
 //
-//  雲海の上を飛ぶ旅客機。
-//  雲は何枚もの平らな層を重ね、手前ほど速く流す（パララックス）。
-//  色は数色だけに絞り、色の境目をノイズで揺らして切り絵のような面にする。
-//  マウス：クリック / 上下にドラッグで飛行機の高度を変える。配色は時間で巡る。
+//  Drag vertically to set the plane's altitude.
+//  The palette changes every few seconds.
 // ---------------------------------------------------------------
 
-// ---- 調整つまみ -------------------------------------------------
-#define FLIGHT_SPEED    1.0   // 雲の流れる速さ（全体の倍率）
-#define PALETTE_SECONDS 18.0  // 配色が切り替わる間隔
-#define FADE_SECONDS    1.4   // 配色を切り替えるときのフェード時間
+// ---- Settings -------------------------------------------------
+#define FLIGHT_SPEED    1.0   // overall scroll speed of the clouds
+#define PALETTE_SECONDS 5.0   // seconds between palette changes
+#define FADE_SECONDS    1.4   // cross-fade time between palettes
 // ----------------------------------------------------------------
 
-// p5.js 版では JS から渡していた値。mainImage の最初で決める
+// Values that the p5.js version passed in from JavaScript; set at the start of mainImage
 #define uRes iResolution.xy
 float uTime;
-vec3  uPlane;    // x（画面幅比）, y, 機首の傾き
-float uPlaneS;   // 飛行機の大きさ
+vec3  uPlane;    // x (fraction of width), y, pitch
+float uPlaneS;   // plane size
 vec3  uR0, uR1, uR2, uR3, uR4, uR5;
 vec3  uSkyTop, uSkyMid, uSkyBot, uSun, uHaze, uMount;
 vec3  uPlaneDark, uPlaneMid, uPlaneRim, uAccent, uWindow;
@@ -65,7 +61,7 @@ float fbm(vec2 p, int oct) {
   return s / w;
 }
 
-// |2n-1| を重ねると、上が丸く谷が鋭い「積雲の頭」の輪郭になる
+// Stacking |2n-1| gives a cumulus-top outline: round crests, sharp valleys
 float ridge(vec2 p, int oct) {
   float s = 0.0, a = 0.5, w = 0.0;
   for (int i = 0; i < 5; i++) {
@@ -78,12 +74,12 @@ float ridge(vec2 p, int oct) {
   return s / w;
 }
 
-// 色の境目を揺らすためのノイズ（切り絵の縁）
+// Noise that wobbles colour edges (the paper-cut edge)
 float jitter(vec2 p, float seed) {
   return (noise2(p * 46.0 + seed) - 0.5) * 0.09 + (noise2(p * 12.0 - seed) - 0.5) * 0.08;
 }
 
-// 0..1 の値を 6 色のどれかに割り当てる（中間色は作らない）
+// Map a 0..1 value to one of 6 colours (no in-between shades)
 vec3 ramp(float v) {
   float k = floor(clamp(v, 0.0, 0.9999) * 6.0);
   vec3 c = uR0;
@@ -100,8 +96,8 @@ mat2 rot(float a) {
   return mat2(c, s, -s, c);
 }
 
-// ---- 空 -------------------------------------------------------
-// 星ひと層ぶん：セルごとに 1 つ、明るさと大きさの違う点を置く
+// ---- Sky ------------------------------------------------------
+// One layer of stars: one point per cell, each with its own brightness and size
 float starLayer(vec2 p, float scale, float thr, float size, float seed) {
   vec2 g = p * scale;
   vec2 id = floor(g);
@@ -118,7 +114,7 @@ float starLayer(vec2 p, float scale, float thr, float size, float seed) {
 vec3 sky(vec2 p) {
   vec2 sp = vec2(uSunPos.x * aspect, uSunPos.y);
 
-  // 空はなめらかなグラデーション
+  // smooth gradient sky
   float s = clamp((p.y - HORIZON) / (1.0 - HORIZON), 0.0, 1.0);
   s = pow(s, 0.8);
   vec3 c = s < 0.5 ? mix(uSkyBot, uSkyMid, s * 2.0) : mix(uSkyMid, uSkyTop, s * 2.0 - 1.0);
@@ -126,7 +122,7 @@ vec3 sky(vec2 p) {
   if (uNight > 0.5) {
     float fade = smoothstep(HORIZON + 0.01, HORIZON + 0.22, p.y);
 
-    // 天の川：斜めの帯に、もやと暗い筋
+    // Milky Way: a diagonal band of haze with dark lanes
     vec2 mc = p - vec2(0.5 * aspect, 0.75);
     float across = dot(mc, normalize(vec2(-0.55, 1.0)));
     float band = exp(-pow(across / 0.16, 2.0));
@@ -136,14 +132,14 @@ vec3 sky(vec2 p) {
     mw += (noise2(p * 50.0) - 0.5) * 0.06;
     c = mix(c, mix(c, uR5, 0.35), smoothstep(0.25, 0.7, mw) * 0.6 * fade);
 
-    // 星：明るい星 / ふつうの星 / かすかな星。天の川の中は多めに
+    // stars: bright / normal / faint, denser inside the Milky Way
     float st = starLayer(p, 55.0, 0.965, 0.10, 1.0) * 1.2
              + starLayer(p, 120.0, 0.93 - band * 0.05, 0.09, 2.0)
              + starLayer(p, 240.0, 0.90 - band * 0.12, 0.10, 3.0) * 0.45;
     vec3 sc = mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.9, 0.75), hash12(floor(p * 120.0)));
     c = mix(c, sc, clamp(st, 0.0, 1.0) * fade);
 
-    // 流れ星：数秒に一度、斜めにすっと
+    // a shooting star every few seconds
     float per = 6.5;
     float k = floor(uTime / per);
     float lt = uTime - k * per;
@@ -166,7 +162,7 @@ vec3 sky(vec2 p) {
   float R = 0.055;
   vec3 disc = uSun;
   if (uNight > 0.5) {
-    // 月の模様（海とクレーター）も 2 段で
+    // lunar maria and craters, also in two tones
     vec2 lp = (p - sp) / R;
     float m = fbm(lp * 1.6 + 4.0, 4);
     disc = mix(uSun, uSun * vec3(0.78, 0.8, 0.86), step(0.56, m));
@@ -176,8 +172,8 @@ vec3 sky(vec2 p) {
   return c;
 }
 
-// ---- 雲の層 ---------------------------------------------------
-// 丸いこぶを並べた輪郭：セルごとに大きさの違う円を置き、その上端の最大をとる
+// ---- Cloud layers ---------------------------------------------
+// Outline of rounded bumps: one circle per cell, take the highest top
 float bumps(float x, float cell, float seed) {
   float id = floor(x / cell);
   float h = -1.0;
@@ -198,11 +194,11 @@ float layerTop(float x, float base, float amp, float freq, float seed, float tow
   float drift = uTime * 0.004;
   float cell = 0.55 / freq;
   float k = amp / (cell * 0.9);
-  // ベースはゆるやかにうねる「面」
+  // the base is a gently undulating surface
   float swell = (fbm(vec2(x * freq * 0.35, seed + drift * 2.0), 3) - 0.5) * amp * 2.2;
-  // 面の表情になる、細かいさざ波
+  // fine ripples for surface texture
   float ripple = bumps(x + drift * 1.7, cell * 0.32, seed + 5.0) * k * 0.45;
-  // 粒（もこもこ）は、ところどころに集まって現れる
+  // puffy bumps appear in scattered clusters
   float m = smoothstep(0.45, 0.70, noise2(vec2(x * freq * 0.12, seed + 9.0)));
   float puff = max(bumps(x + drift, cell, seed), 0.0) * k * 1.5 * m;
   return base + swell + ripple + puff;
@@ -212,12 +208,12 @@ void cloudLayer(inout vec3 col, vec2 p, float base, float amp, float freq,
                 float speed, float fog, float seed, float tower) {
   float x = p.x + uTime * speed;
   float top = layerTop(x, base, amp, freq, seed, tower);
-  top += (noise2(vec2(x * 90.0, p.y * 90.0) + seed) - 0.5) * 0.004; // ぎざぎざの縁
+  top += (noise2(vec2(x * 90.0, p.y * 90.0) + seed) - 0.5) * 0.004; // ragged edge
   float d = top - p.y;
   if (d < -px) return;
   float a = smoothstep(-px, px, d);
 
-  // 輪郭の傾きから、太陽に向いた面を明るく
+  // brighten slopes that face the sun
   float e = 0.004;
   float tl = layerTop(x - e, base, amp, freq, seed, tower);
   float tr = layerTop(x + e, base, amp, freq, seed, tower);
@@ -226,12 +222,12 @@ void cloudLayer(inout vec3 col, vec2 p, float base, float amp, float freq,
   float lit = clamp(dot(n, L) * 0.7 + 0.3, 0.0, 1.0);
 
   float rim = 1.0 - smoothstep(0.0, 0.015 + amp * 0.3, d);
-  // 面の上を横に流れる、うねりの陰影
+  // horizontal streaks of shading across the surface
   float body = fbm(vec2(x * freq * 0.9, p.y * freq * 7.0) + seed * 1.7 + uTime * 0.01, 4);
   float depth = smoothstep(0.0, amp * 1.7 + 0.04, d);
 
-  // 基本は明るく、影は輪郭の下にやわらかく入るだけ
-  float edgeHi = 1.0 - smoothstep(0.0, 0.004 + amp * 0.07, d);   // こぶの上端の明るい縁
+  // mostly bright, with soft shadow just under the outline
+  float edgeHi = 1.0 - smoothstep(0.0, 0.004 + amp * 0.07, d);   // bright rim along the crests
   float v = 0.62 + 0.32 * rim * lit + 0.12 * edgeHi * lit + (body - 0.5) * 0.6
           - 0.38 * depth * (1.0 - 0.35 * lit);
   v += jitter(vec2(x, p.y), seed) * 0.8;
@@ -239,8 +235,8 @@ void cloudLayer(inout vec3 col, vec2 p, float base, float amp, float freq,
   col = mix(col, c, a);
 }
 
-// ---- 山 -------------------------------------------------------
-// 尖った稜線：|2n-1| を反転して二乗すると鋭い峰になる
+// ---- Mountains ------------------------------------------------
+// Sharp ridges: inverting and squaring |2n-1| gives pointed peaks
 float ridged(float x, float seed) {
   float s = 0.0, a = 0.5, w = 0.0;
   for (int i = 0; i < 5; i++) {
@@ -261,7 +257,7 @@ float mountainTop(float x, float base, float amp, float freq, float seed, float 
   return base + amp * mountainEnv(x, freq, seed, occ) * ridged(x * freq, seed + 1.0);
 }
 
-// 雲海から頭を出す山。すそは手前の雲に隠れ、霞に溶ける
+// Mountains poking out of the cloud sea; their feet hide in nearer clouds and haze
 void mountain(inout vec3 col, vec2 p, float base, float amp, float freq,
               float speed, float fog, float seed, float occ) {
   float x = p.x + uTime * speed;
@@ -270,11 +266,11 @@ void mountain(inout vec3 col, vec2 p, float base, float amp, float freq,
   float h = base + amp * env * ridged(x * freq, seed + 1.0);
   float d = h - p.y;
   if (d < -px) return;
-  // 山が消えかけの場所は、輪郭ごとそっと消す（縦縞を出さない）
+  // fade the whole silhouette where a mountain thins out (avoids vertical stripes)
   float a = smoothstep(-px, px, d) * smoothstep(0.0, 0.35, env);
 
-  // 太陽に向いた斜面は少し明るく（2 段）
-  // 斜面の向きは大きな傾きで見る。明るい面は稜線の近くにだけ、斜めに入る
+  // slopes facing the sun are a little brighter (two tones)
+  // judge slope direction at a large scale; the lit side sits near the ridge, diagonally
   float e = 0.012;
   float xs = x + d * 0.6 * sign(uSunPos.x * aspect - p.x);
   float sl = (mountainTop(xs + e, base, amp, freq, seed, occ) - mountainTop(xs - e, base, amp, freq, seed, occ)) / (2.0 * e);
@@ -285,13 +281,13 @@ void mountain(inout vec3 col, vec2 p, float base, float amp, float freq,
   vec3 c = mix(uMount, mix(uMount, uSun, 0.22), lit);
 
   c = mix(c, uHaze, fog);
-  // すその霞
+  // haze at the foot
   float mist = 1.0 - smoothstep(base, base + amp * 0.5, p.y);
   c = mix(c, uHaze, mist * 0.65);
   col = mix(col, c, a);
 }
 
-// ---- 飛行機 ---------------------------------------------------
+// ---- Plane ----------------------------------------------------
 float sdCap(vec2 p, vec2 a, vec2 b, float ra, float rb) {
   vec2 pa = p - a, ba = b - a;
   float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
@@ -315,15 +311,15 @@ float sdQuad(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d4) {
   return s * sqrt(d);
 }
 
-// 横から見た旅客機（機首が右）。全長およそ 1
+// An airliner seen from the side (nose to the right), about 1 unit long
 float planeSDF(vec2 q) {
-  float d = sdCap(q, vec2(-0.40, 0.0), vec2(0.36, 0.0), 0.050, 0.052);           // 胴体
-  d = min(d, sdCap(q, vec2(0.36, 0.0), vec2(0.47, -0.012), 0.052, 0.018));       // 機首
-  d = min(d, sdCap(q, vec2(-0.40, 0.0), vec2(-0.57, 0.034), 0.050, 0.010));      // 尾部
-  d = min(d, sdQuad(q, vec2(-0.34, 0.04), vec2(-0.52, 0.03), vec2(-0.61, 0.215), vec2(-0.54, 0.215))); // 垂直尾翼
-  d = min(d, sdQuad(q, vec2(-0.44, 0.03), vec2(-0.50, 0.018), vec2(-0.62, 0.05), vec2(-0.58, 0.058))); // 水平尾翼
-  d = min(d, sdQuad(q, vec2(0.12, -0.02), vec2(-0.02, -0.032), vec2(-0.26, -0.078), vec2(-0.21, -0.078))); // 主翼
-  d = min(d, sdCap(q, vec2(-0.03, -0.068), vec2(0.12, -0.062), 0.028, 0.033));   // エンジン
+  float d = sdCap(q, vec2(-0.40, 0.0), vec2(0.36, 0.0), 0.050, 0.052);           // fuselage
+  d = min(d, sdCap(q, vec2(0.36, 0.0), vec2(0.47, -0.012), 0.052, 0.018));       // nose
+  d = min(d, sdCap(q, vec2(-0.40, 0.0), vec2(-0.57, 0.034), 0.050, 0.010));      // tail cone
+  d = min(d, sdQuad(q, vec2(-0.34, 0.04), vec2(-0.52, 0.03), vec2(-0.61, 0.215), vec2(-0.54, 0.215))); // fin
+  d = min(d, sdQuad(q, vec2(-0.44, 0.03), vec2(-0.50, 0.018), vec2(-0.62, 0.05), vec2(-0.58, 0.058))); // tailplane
+  d = min(d, sdQuad(q, vec2(0.12, -0.02), vec2(-0.02, -0.032), vec2(-0.26, -0.078), vec2(-0.21, -0.078))); // wing
+  d = min(d, sdCap(q, vec2(-0.03, -0.068), vec2(0.12, -0.062), 0.028, 0.033));   // engine
   return d;
 }
 
@@ -335,7 +331,7 @@ void drawPlane(inout vec3 col, vec2 p) {
   float pxl = px / S;
   float d = planeSDF(q);
 
-  // 航空灯：尾翼の赤い明滅、主翼端の白いストロボ
+  // navigation lights: red beacon on the fin, white strobe on the wingtip
   vec2 tailTip = rot(pitch) * vec2(-0.585, 0.215) * S + pos;
   vec2 wingTip = rot(pitch) * vec2(-0.235, -0.078) * S + pos;
   float beacon = pow(max(sin(uTime * 3.2), 0.0), 8.0);
@@ -346,18 +342,18 @@ void drawPlane(inout vec3 col, vec2 p) {
   if (d < pxl * 2.0) {
     float a = smoothstep(pxl, -pxl, d);
     vec2 L = rot(-pitch) * normalize(vec2(uSunPos.x * aspect, uSunPos.y) - pos);
-    // 太陽の方へ少しずらした点が機体の外なら、そこは光の当たる縁
+    // if a point nudged toward the sun is outside the body, this is a lit rim
     float litEdge = step(0.0, planeSDF(q + L * 0.016));
     vec3 c = q.y < -0.024 ? uPlaneDark : uPlaneMid;
     c = mix(c, uPlaneRim, litEdge);
 
-    // 客室の窓
+    // cabin windows
     if (abs(q.x) < 0.31 && abs(q.y - 0.012) < 0.012) {
       float wx = mod(q.x + 0.31, 0.03) - 0.015;
       float wd = length(vec2(wx, (q.y - 0.012) * 0.9)) - 0.0065;
       c = mix(c, uWindow, smoothstep(pxl, -pxl, wd) * 0.9);
     }
-    // 操縦席の窓
+    // cockpit windows
     float ck = sdQuad(q, vec2(0.395, 0.016), vec2(0.385, 0.006), vec2(0.43, -0.004), vec2(0.445, 0.004));
     c = mix(c, uPlaneDark, smoothstep(pxl, -pxl, ck));
 
@@ -366,7 +362,7 @@ void drawPlane(inout vec3 col, vec2 p) {
   col += glow;
 }
 
-// 飛行機雲：エンジンの後ろに伸び、遠いほど太く、ちぎれていく
+// Contrail: trails behind the engine, widening and breaking up with distance
 void contrail(inout vec3 col, vec2 p) {
   vec2 pos = vec2(uPlane.x * aspect, uPlane.y);
   float S = uPlaneS;
@@ -375,7 +371,7 @@ void contrail(inout vec3 col, vec2 p) {
     vec2 ex = rot(uPlane.z) * (vec2(-0.05, -0.066 + fk * 0.03) * S) + pos;
     float dist = ex.x - p.x;
     if (dist < 0.0) continue;
-    float xa = p.x + uTime * 0.25;  // 空気に置いていかれる
+    float xa = p.x + uTime * 0.25;  // left behind in the air
     float yc = ex.y + (noise2(vec2(xa * 3.0, fk * 5.0)) - 0.5) * dist * 0.06 + dist * 0.01;
     float w = 0.004 + dist * 0.022;
     float fade = 1.0 - smoothstep(0.2, 1.6, dist);
@@ -388,15 +384,15 @@ void contrail(inout vec3 col, vec2 p) {
   }
 }
 
-// 飛行機のまわりを横切るちぎれ雲
-// yOff: 飛行機からの高さのずれ / speed: 流れる速さ / seed: 形の種
+// Wisps of cloud drifting past the plane
+// yOff: height offset from the plane / speed: drift speed / seed: shape seed
 void wisps(inout vec3 col, vec2 p, float yOff, float width, float speed, float seed, float amount) {
   float x = p.x + uTime * speed;
-  // 横方向にまばらな「群れ」として現れる
+  // they come in sparse groups along x
   float env = smoothstep(0.45, 0.75, noise2(vec2(x * 0.45, seed)));
   if (env <= 0.0) return;
   float band = exp(-pow((p.y - uPlane.y - yOff) / width, 2.0));
-  // 横に引き伸ばした、細い筋状のちぎれ雲
+  // thin streaks stretched horizontally
   float dns = fbm(vec2(x * 2.4, p.y * 14.0) + seed * 3.7, 5) * band;
   float th = mix(1.0, 0.5, env) - jitter(vec2(x, p.y), seed + 21.0);
   float m1 = step(th, dns);
@@ -404,7 +400,7 @@ void wisps(inout vec3 col, vec2 p, float yOff, float width, float speed, float s
   col = mix(col, mix(uR4, uR5, m2), m1 * amount);
 }
 
-// 配色。ramp は雲の色（影 → 光）6 段、sunPos は太陽（月）の位置 [x(画面幅比), y]
+// Palettes. r[] is the 6-step cloud ramp (shadow -> light); sunPos is the sun (moon) position [x (fraction of width), y]
 struct Pal {
   vec3 r[6];
   vec3 skyTop, skyMid, skyBot, sun, haze, mount;
@@ -415,7 +411,7 @@ struct Pal {
 
 Pal palette(int i) {
   Pal P;
-  if (i == 0) {   // 夕凪
+  if (i == 0) {   // evening calm
     P.r[0] = vec3(0.604, 0.478, 0.573);
     P.r[1] = vec3(0.769, 0.604, 0.639);
     P.r[2] = vec3(0.886, 0.722, 0.678);
@@ -435,7 +431,7 @@ Pal palette(int i) {
     P.window = vec3(1.000, 0.851, 0.627);
     P.sunPos = vec2(0.78, 0.56);
     P.night = 0.0;
-  } else if (i == 1) {   // 朝凪
+  } else if (i == 1) {   // morning calm
     P.r[0] = vec3(0.639, 0.671, 0.784);
     P.r[1] = vec3(0.761, 0.773, 0.863);
     P.r[2] = vec3(0.863, 0.851, 0.910);
@@ -455,7 +451,7 @@ Pal palette(int i) {
     P.window = vec3(0.965, 0.941, 1.000);
     P.sunPos = vec2(0.12, 0.72);
     P.night = 0.0;
-  } else if (i == 2) {   // 白昼
+  } else if (i == 2) {   // midday
     P.r[0] = vec3(0.643, 0.718, 0.796);
     P.r[1] = vec3(0.753, 0.808, 0.871);
     P.r[2] = vec3(0.851, 0.890, 0.929);
@@ -475,7 +471,7 @@ Pal palette(int i) {
     P.window = vec3(0.165, 0.212, 0.267);
     P.sunPos = vec2(0.66, 0.90);
     P.night = 0.0;
-  } else if (i == 3) {   // 紅霞
+  } else if (i == 3) {   // crimson haze
     P.r[0] = vec3(0.604, 0.361, 0.471);
     P.r[1] = vec3(0.753, 0.486, 0.533);
     P.r[2] = vec3(0.871, 0.620, 0.588);
@@ -495,7 +491,7 @@ Pal palette(int i) {
     P.window = vec3(1.000, 0.812, 0.478);
     P.sunPos = vec2(0.55, 0.50);
     P.night = 0.0;
-  } else {   // 月夜
+  } else {   // moonlit night
     P.r[0] = vec3(0.243, 0.282, 0.471);
     P.r[1] = vec3(0.345, 0.388, 0.604);
     P.r[2] = vec3(0.471, 0.518, 0.722);
@@ -519,7 +515,7 @@ Pal palette(int i) {
   return P;
 }
 
-// 配色は時間で巡る（切り替わりの最後にフェード）
+// The palette cycles over time (cross-fading at the end of each period)
 void setPalette(float t) {
   float k = t / PALETTE_SECONDS;
   int i0 = int(mod(floor(k), 5.0));
@@ -548,7 +544,13 @@ void setPalette(float t) {
   uNight = mix(A.night, B.night, e);
 }
 
-// 飛行機：画面の縦横比に合わせて位置と大きさを決め、高度はマウス（なければゆっくり上下）
+// True once the mouse has been dragged (a plain click does not count).
+// iMouse.xy is the last drag position, abs(iMouse.zw) where the press started.
+bool dragged() {
+  return length(iMouse.xy - abs(iMouse.zw)) > 4.0;
+}
+
+// Plane: position and size follow the aspect ratio; altitude follows a drag, otherwise it drifts slowly
 void setPlane(float clock) {
   float asp = iResolution.x / iResolution.y;
   float k = clamp((asp - 0.6) / (1.5 - 0.6), 0.0, 1.0);
@@ -556,12 +558,12 @@ void setPlane(float clock) {
   uPlaneS = min(0.36, 0.68 * asp);
 
   float y, vel;
-  if (iMouse.x > 0.0) {
-    // クリック / ドラッグした高さ（画面の上ほど高く）
+  if (dragged()) {
+    // dragged height (higher on screen = higher altitude)
     y = mix(0.5, 0.82, clamp(iMouse.y / iResolution.y, 0.0, 1.0));
     vel = 0.0;
   } else {
-    // ゆっくり高度を変える。上昇・下降の速さから機首の傾きを決める
+    // slow altitude drift; pitch follows the climb / descent rate
     y   = 0.64 + 0.07 * sin(clock * 0.11) + 0.03 * sin(clock * 0.27 + 1.3);
     vel = 0.07 * 0.11 * cos(clock * 0.11) + 0.03 * 0.27 * cos(clock * 0.27 + 1.3);
   }
@@ -581,31 +583,31 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
   vec3 col = sky(p);
 
-  // 奥から手前へ：地平線の雲海 → … → 手前の大きな雲
-  // 地平線に近いほど、こぶは小さく平らに、霞に溶ける
-  // 地平線の山並み（わりとよく見える）
+  // Back to front: the cloud sea at the horizon -> ... -> big clouds up close
+  // nearer the horizon the bumps get smaller and flatter and melt into haze
+  // distant mountain range (fairly common)
   mountain(col, p, 0.432, 0.070, 2.2, 0.005, 0.36, 101.0, 0.32);
   cloudLayer(col, p, 0.452, 0.008, 22.0, 0.006, 0.75, 17.0, 0.0);
   cloudLayer(col, p, 0.446, 0.016, 13.0, 0.009, 0.60, 23.0, 0.0);
   cloudLayer(col, p, 0.432, 0.030, 8.0,  0.015, 0.45, 37.0, 0.0);
-  // 中景の峰（ときどき）
+  // mid-distance peaks (sometimes)
   mountain(col, p, 0.400, 0.130, 1.6, 0.020, 0.24, 113.0, 0.48);
   cloudLayer(col, p, 0.405, 0.050, 5.0,  0.026, 0.30, 41.0, 0.0);
-  // 近景の峰（まれに）
+  // near peaks (rare)
   mountain(col, p, 0.330, 0.190, 1.1, 0.035, 0.12, 127.0, 0.54);
   cloudLayer(col, p, 0.355, 0.075, 3.2,  0.045, 0.16, 53.0, 0.0);
   cloudLayer(col, p, 0.275, 0.105, 2.2,  0.080, 0.06, 59.0, 0.0);
   cloudLayer(col, p, 0.170, 0.130, 1.6,  0.140, 0.0,  67.0, 0.0);
-  // 地平線のあたりにかかる霞
+  // haze around the horizon
   float hz = smoothstep(HORIZON - 0.12, HORIZON, p.y) * (1.0 - smoothstep(HORIZON, HORIZON + 0.06, p.y));
   col = mix(col, uHaze, hz * 0.45);
 
-  // 飛行機の後ろを流れる雲（機体には被らない）
+  // wisps behind the plane (never covering it)
   wisps(col, p, 0.035, 0.05, 0.45, 2.0, 0.55);
   wisps(col, p, -0.015, 0.04, 0.60, 6.0, 0.7);
   contrail(col, p);
   drawPlane(col, p);
-  // 手前を流れる雲は、機体より下の高さだけ
+  // foreground wisps only below the plane
   float below = 1.0 - smoothstep(uPlane.y - uPlaneS * 0.30, uPlane.y - uPlaneS * 0.18, p.y);
   vec3 fgw = col;
   wisps(fgw, p, -uPlaneS * 0.48, 0.035, 1.1, 9.0, 0.95);
@@ -613,10 +615,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
   cloudLayer(col, p, 0.060, 0.140, 1.15, 0.240, 0.0,  79.0, 0.0);
 
-  // 紙の質感とビネット
+  // paper texture and vignette
   col *= 0.965 + 0.035 * fbm(fragCoord * 0.35, 2);
   col *= 0.97 + 0.03 * hash12(fragCoord);
-  col += (hash12(fragCoord + 7.0) - 0.5) / 255.0; // グラデーションの縞を防ぐ
+  col += (hash12(fragCoord + 7.0) - 0.5) / 255.0; // avoid gradient banding
   vec2 q = fragCoord / uRes;
   col *= 0.82 + 0.18 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.25);
 

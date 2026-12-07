@@ -4,42 +4,37 @@
 //  A giant ringed planet rises from the horizon of a sea of clouds.
 //  As the sun sets, Earth's shadow climbs up the planet, its edge
 //  streaked by the shadows of the cloud tops and fringed with sunset red.
-//  After sunset the still-sunlit planet lights the cloud sea;
-//  inside the shadow it glows a dim copper, like an eclipsed moon.
-//  Mouse: click / drag horizontally to set the sun (left = before dusk, right = night).
+//  After sunset the still-sunlit planet lights the cloud sea; deep in
+//  the shadow it glows a dim copper, like an eclipsed moon.
 //
-//  雲海の地平線から、空の半分を覆う惑星が昇っている。
-//  日が沈むと、地球の影が惑星の表面をせり上がっていく。
-//  影の縁には、地平線の雲海が落とす影の筋と、夕焼けの赤い帯。
-//  太陽が沈んだあとも、まだ光を浴びている惑星が雲海を照らす。
-//  惑星が影にすっぽり入ると、地球の大気を抜けた光だけで赤銅色に光る。
-//  マウス：クリック / 横にドラッグで太陽の高さを決める（左 = 日暮れ前 / 右 = 夜）
+//  Drag horizontally to set the sun (left = before dusk, right = night).
+//  The planet's colours cycle every few seconds.
 // ---------------------------------------------------------------
 
-// ---- 調整つまみ -------------------------------------------------
-#define MARCH_STEPS    180    // 雲の中を進む回数。重いときは 120 くらいに
-#define SWEEP_SECONDS  90.0   // 日暮れと夜を一往復する秒数
-#define PLANET_SECONDS 20.0   // 惑星の色が切り替わる間隔
-#define PLANET_SIZE    0.40   // 惑星の見かけの半径（ラジアン）
-#define PLANETSHINE    1.0    // 惑星が雲海を照らす強さ
-const float uCoverage = 0.62; // 雲の量
-const float uSpeed    = 0.6;  // 雲の上を進む速さ
+// ---- Settings -------------------------------------------------
+#define MARCH_STEPS    180    // raymarch steps through the clouds; lower to ~120 if slow
+#define SWEEP_SECONDS  90.0   // seconds for one dusk <-> night cycle
+#define PLANET_SECONDS 20.0   // seconds between changes of the planet's colours
+#define PLANET_SIZE    0.40   // apparent radius of the planet (radians)
+#define PLANETSHINE    1.0    // strength of planetshine on the clouds
+const float uCoverage = 0.62; // cloud amount
+const float uSpeed    = 0.6;  // flight speed over the clouds
 // ----------------------------------------------------------------
 
-// p5.js 版では JS から渡していた値。mainImage の最初に setupScene() で決める
+// Values that the p5.js version passed in from JavaScript; set by setupScene() at the start of mainImage
 #define uRes iResolution.xy
 float uTime;
 vec3  uSunDir;
-vec3  uSunCol;     // 雲海に届く太陽の光（沈むと 0）
+vec3  uSunCol;     // sunlight reaching the cloud sea (0 after sunset)
 vec3  uZenith;
 vec3  uHorizon;
-float uBelt;       // 地球の影の帯と、その上の薄紅の帯
+float uBelt;       // Earth's shadow band and the pink band above it
 float uStars;
 float uExposure;
 vec3  uPlanetDir;
 float uPlanetR;
-vec3  uPLDir;      // 惑星の光が雲海に届く向き
-vec3  uPLCol;      // 惑星の光の色 × 強さ
+vec3  uPLDir;      // direction of planetshine on the clouds
+vec3  uPLCol;      // planetshine colour x strength
 vec3  uB0;
 vec3  uB1;
 vec3  uB2;
@@ -55,7 +50,7 @@ vec3  uRingCol;
 #define RE   14.0
 #define PD   20.0
 
-vec3 sunDir;   // lightMarch が見る光源の方向（その都度入れ替える）
+vec3 sunDir;   // light direction used by lightMarch (swapped per light)
 
 // ---- noise ----------------------------------------------------
 float hash13(vec3 p3) {
@@ -117,10 +112,10 @@ float fbm2(vec2 p, int oct) {
   return s / w;
 }
 
-// ---- 雲のかたち -----------------------------------------------
-// 雲は「粒（パフ）」の集まりとして作る。
-// 大・中・小の楕円体をセルごとにばら撒き、なめらかに結合する。
-// どこに粒が集まるかは、大きなスケールの「群れ」の場で決める。
+// ---- Cloud shapes ---------------------------------------------
+// Clouds are built from puffs:
+// large, medium and small ellipsoids scattered per cell and smoothly blended.
+// Where puffs gather is decided by a large-scale clustering field.
 
 vec4 hash42(vec2 p) {
   vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099));
@@ -128,7 +123,7 @@ vec4 hash42(vec2 p) {
   return fract((p4.xxyz + p4.yzzw) * p4.zywx);
 }
 
-// 群れの濃さ（0 = 粒がまばら / 1 = 粒が密集して大きな塊になる）
+// Cluster density (0 = sparse puffs / 1 = puffs merge into big masses)
 float coverage(vec2 xz, int oct) {
   float c = fbm2(xz * 0.03 + vec2(13.1, 7.7), oct);
   return clamp((c - 0.5) * 2.6 + (uCoverage - 0.5) * 1.6 + 0.5, 0.0, 1.0);
@@ -139,7 +134,7 @@ float smin(float a, float b, float k) {
   return min(a, b) - h * h * k * 0.25;
 }
 
-// 一階層ぶんの粒。戻り値は雲の表面までのおおよその距離
+// One layer of puffs; returns the approximate distance to the cloud surface
 float puffLayer(vec3 p, float cell, float seed, float prob,
                 vec2 rxR, vec2 ryR, vec2 cyR, float k) {
   vec2 id = floor(p.xz / cell);
@@ -148,7 +143,7 @@ float puffLayer(vec3 p, float cell, float seed, float prob,
     for (int i = -1; i <= 1; i++) {
       vec2 cid = id + vec2(float(i), float(j));
       vec4 h = hash42(cid + seed);
-      // 群れが薄い場所では、粒は消えるのではなく小さくなっていく
+      // in thin areas, puffs shrink rather than vanish
       float s = smoothstep(h.w - 0.12, h.w + 0.12, prob);
       if (s <= 0.0) continue;
       vec2 cxz = (cid + 0.2 + 0.6 * h.xy) * cell;
@@ -159,7 +154,7 @@ float puffLayer(vec3 p, float cell, float seed, float prob,
       float ry = mix(ryR.x, ryR.y, h2) * sz;
       float cy = mix(cyR.x, cyR.y, h3 * h3);
       vec3 q = p - vec3(cxz.x, cy, cxz.y);
-      // 底は平たく、上はふくらむ
+      // flat bottom, puffy top
       float ryy = q.y > 0.0 ? ry : ry * 0.45;
       q /= vec3(rx, ryy, rx);
       float e = (length(q) - 1.0) * min(rx, ryy);
@@ -169,11 +164,11 @@ float puffLayer(vec3 p, float cell, float seed, float prob,
   return d;
 }
 
-// 粒の集まり全体の距離場。lod = true で小さな粒まで含める
+// Distance field of all puffs; lod = true includes the small ones
 float cloudSDF(vec3 p, float cov, bool lod) {
-  float pBig = smoothstep(0.45, 0.9, cov) * 0.85;   // 大きな塊は密な場所にだけ
+  float pBig = smoothstep(0.45, 0.9, cov) * 0.85;   // big masses only where dense
   float pMid = 0.18 + 0.75 * cov;
-  float pSml = 0.32 + 0.6 * cov;                     // 小さな粒はどこにでも少し
+  float pSml = 0.32 + 0.6 * cov;                     // a few small puffs everywhere
   float d = puffLayer(p, 11.0, 1.7, pBig, vec2(0.40, 0.65), vec2(1.6, 2.7), vec2(0.6, 1.0), 2.4);
   d = smin(d, puffLayer(p, 4.6, 7.3, pMid, vec2(0.36, 0.60), vec2(0.9, 1.6), vec2(0.4, 1.3), 1.2), 1.2);
   if (lod) {
@@ -184,7 +179,7 @@ float cloudSDF(vec3 p, float cov, bool lod) {
 
 #define NOISE_AMP 0.55
 
-// 距離場から密度へ。表面をノイズでうねらせ、縁を丸いこぶ状に削る
+// Distance field to density: noise ripples the surface and carves rounded bumps into the edges
 float densityFromSDF(vec3 p, float sdf, bool detail) {
   float y01 = (p.y - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT);
   if (y01 < 0.0 || y01 > 1.0) return 0.0;
@@ -207,7 +202,7 @@ float hg(float c, float g) {
   return (1.0 - g2) / (4.0 * 3.14159 * pow(1.0 + g2 - 2.0 * g * c, 1.5));
 }
 
-// 光源の方向へ進み、雲の層を抜けるまでの光学的厚み
+// Optical depth toward the light until leaving the cloud layer
 float lightMarch(vec3 p, float cov) {
   float od = 0.0;
   float stepL = 0.14;
@@ -221,10 +216,10 @@ float lightMarch(vec3 p, float cov) {
   return od;
 }
 
-// ---- 地球の影 -------------------------------------------------
-// 太陽と反対側へ伸びる地球の影（円柱）に入っているか。1 = 日なた / 0 = 影。
-// 影の縁は、地平線の雲海の起伏で筋状にぎざぎざになる。
-// red は、日なたでも縁に近いほど大きく、夕焼けの赤い光を受ける度合い
+// ---- Earth's shadow -------------------------------------------
+// Is the point inside Earth's shadow (a cylinder pointing away from the sun)? 1 = lit / 0 = shadow.
+// The cloud tops on the horizon make the shadow edge ragged and streaky.
+// red: how much reddened sunset light a lit point near the edge receives
 float earthShadow(vec3 P, out float red) {
   red = 0.0;
   vec3 ax = -uSunDir;
@@ -236,30 +231,30 @@ float earthShadow(vec3 P, out float red) {
   vec3 u = normalize(cross(ax, vec3(0.0, 1.0, 0.0)));
   vec3 v = cross(ax, u);
   float th = atan(dot(pv, v), dot(pv, u));
-  // 雲の頂の高さの揺らぎ（角度ごと）。遠い影ほど筋がぼやける
+  // cloud-top height variation by angle
   float n = noise2(vec2(th * 45.0, 1.3)) * 0.6 + noise2(vec2(th * 150.0, 7.1)) * 0.4;
   float rEff = RE * (1.0 + 0.04 * (n - 0.5)) + 0.12;
-  // 雲の頂が落とす影の筋は、縁から日なたの側へ長く伸びる
+  // cloud-top shadow streaks reach far from the edge into the lit side
   float ray = smoothstep(0.5, 0.8, noise2(vec2(th * 90.0, 4.2)));
   float rayK = ray * (1.0 - smoothstep(rEff, rEff + 3.5, pr)) * 0.55;
   red = 1.0 - smoothstep(rEff, rEff + 2.4, pr);
   return smoothstep(rEff - 0.08, rEff + 0.3, pr) * (1.0 - rayK);
 }
 
-// ---- 惑星 -----------------------------------------------------
+// ---- Planet ---------------------------------------------------
 vec3 pAxis() { return normalize(vec3(-0.35, 1.0, 0.25)); }
 
-// 環の濃さ（r は惑星の半径を 1 とした距離）
+// Ring density (r is distance in planet radii)
 float ringDensity(float r) {
   if (r < 1.35 || r > 1.95) return 0.0;
   float d = smoothstep(1.35, 1.42, r) * smoothstep(1.95, 1.86, r);
   d *= 0.4 + 0.6 * noise2(vec2(r * 30.0, 0.5));
   d *= 0.75 + 0.25 * noise2(vec2(r * 70.0, 2.5));
-  d *= smoothstep(0.012, 0.035, abs(r - 1.66));   // 環の隙間
+  d *= smoothstep(0.012, 0.035, abs(r - 1.66));   // ring gap
   return d * 0.6;
 }
 
-// 惑星に当たる太陽の光（大気の外なので白い）。影の縁では赤く、影の中では赤銅色
+// Sunlight on the planet (white, outside the atmosphere); red at the shadow's edge, copper inside it
 vec3 planetLight(vec3 P) {
   float red;
   float lit = earthShadow(P, red);
@@ -271,7 +266,7 @@ vec3 planetLight(vec3 P) {
 
 vec3 bandColor(vec3 N) {
   vec3 A = pAxis();
-  // 自転：軸のまわりにゆっくり回す
+  // slow rotation about the axis
   float a = uTime * 0.012;
   vec3 Nr = N * cos(a) + cross(A, N) * sin(a) + A * dot(A, N) * (1.0 - cos(a));
   float lat = dot(Nr, A);
@@ -280,7 +275,7 @@ vec3 bandColor(vec3 N) {
   vec3 c = mix(uB0, uB1, smoothstep(0.25, 0.75, 0.5 + 0.5 * sin(k * 2.0)));
   c = mix(c, uB2, smoothstep(0.55, 0.92, 0.5 + 0.5 * sin(k * 3.1 + 1.3)) * 0.8);
   c = mix(c, uB3, smoothstep(0.62, 0.95, 0.5 + 0.5 * sin(k * 1.3 + 2.0)) * 0.7);
-  // 大きな渦
+  // a big storm
   vec3 sp = normalize(vec3(0.55, -0.25, -0.8));
   float sd = length((Nr - sp) * vec3(1.0, 2.2, 1.0));
   c = mix(c, uB2 * 1.05, smoothstep(0.2, 0.1, sd) * 0.8);
@@ -288,7 +283,7 @@ vec3 bandColor(vec3 N) {
   return c;
 }
 
-// 惑星と環。rgb = 色、a = 覆う割合
+// Planet and rings. rgb = colour, a = coverage
 vec4 planet(vec3 rd) {
   vec3 C = uPlanetDir * PD;
   float R = PD * sin(uPlanetR);
@@ -302,7 +297,7 @@ vec4 planet(vec3 rd) {
   float alpha = 0.0;
   float tP = 1e9;
 
-  // 本体
+  // body
   float cover = smoothstep(R + aa, R - aa, dp);
   if (cover > 0.0) {
     tP = b - sqrt(max(R * R - d2, 0.0));
@@ -311,7 +306,7 @@ vec4 planet(vec3 rd) {
     float ndl = dot(N, uSunDir);
     float diff = smoothstep(-0.06, 0.7, ndl);
     float mu = max(dot(N, -rd), 0.0);
-    // 環の影
+    // ring shadow
     float dl = dot(uSunDir, A);
     float ringSh = 1.0;
     if (abs(dl) > 1e-3) {
@@ -321,20 +316,20 @@ vec4 planet(vec3 rd) {
     vec3 L = planetLight(P);
     vec3 alb = bandColor(N);
     vec3 c = alb * L * diff * ringSh * (0.55 + 0.45 * pow(mu, 0.5));
-    // 大気の縁の光
+    // atmospheric rim light
     float rim = pow(1.0 - mu, 3.0);
     c += uAtmos * rim * (0.08 + 0.5 * diff) * dot(L, vec3(0.3));
     col = c;
     alpha = cover;
   }
 
-  // 大気のにじみ（輪郭の外）
+  // atmospheric glow outside the limb
   float halo = exp(-max(dp - R, 0.0) / (R * 0.025)) * (1.0 - cover);
   vec3 Ph = C + normalize(rd * b - C) * R;
   col += uAtmos * halo * 0.25 * smoothstep(-0.2, 0.6, dot(normalize(Ph - C), uSunDir)) * dot(planetLight(Ph), vec3(0.3));
   alpha = max(alpha, halo * 0.15);
 
-  // 環
+  // rings
   float rdA = dot(rd, A);
   if (abs(rdA) > 1e-4) {
     float tR = dot(C, A) / rdA;
@@ -343,13 +338,13 @@ vec4 planet(vec3 rd) {
       float r = length(X - C) / R;
       float dens = ringDensity(r);
       if (dens > 0.0) {
-        // 惑星の影
+        // planet shadow
         vec3 oc = X - C;
         float bb = dot(oc, uSunDir);
         float cc = dot(oc, oc) - R * R;
         float sh = (bb < 0.0 && bb * bb - cc > 0.0) ? 0.0 : 1.0;
         vec3 rc = uRingCol * planetLight(X) * sh * (0.35 + 0.4 * abs(dot(uSunDir, A)));
-        // 惑星の手前にある環だけが惑星を隠す
+        // only the part of the ring in front hides the planet
         float front = (tR < tP) ? 1.0 : (1.0 - cover);
         col = mix(col, rc, dens * front);
         alpha = max(alpha, dens * front);
@@ -359,15 +354,15 @@ vec4 planet(vec3 rd) {
   return vec4(col, alpha);
 }
 
-// ---- 空 -------------------------------------------------------
+// ---- Sky ------------------------------------------------------
 vec3 skyBase(vec3 rd) {
   float h = max(rd.y, 0.0);
   vec3 c = mix(uHorizon, uZenith, 1.0 - exp(-h * 6.5));
   vec2 hz = normalize(rd.xz + 1e-5);
-  // 太陽の側（右うしろ）の地平線は暖かく
+  // warmer horizon toward the sun (behind, to the right)
   float sideK = pow(max(dot(hz, normalize(uSunDir.xz)), 0.0), 2.0);
   c = mix(c, c * vec3(1.3, 1.0, 0.8), sideK * (1.0 - h) * 0.6);
-  // 太陽と反対の空：地平線から地球の影の青い帯がせり上がり、その上に薄紅の帯
+  // opposite the sun: Earth's blue shadow band rises from the horizon, with a pink band above
   float anti = smoothstep(-0.3, 1.0, dot(hz, normalize(-uSunDir.xz)));
   float edge = clamp(-uSunDir.y * 0.9, 0.0, 0.5) + 0.015;
   c = mix(c, c * vec3(0.45, 0.55, 0.85), uBelt * anti * smoothstep(edge + 0.02, edge - 0.02, rd.y));
@@ -393,17 +388,17 @@ vec3 stars(vec3 rd) {
   return col * uStars * smoothstep(0.0, 0.2, rd.y);
 }
 
-// 地平線付近の霞（遠くの雲海が溶けていく色）
+// Haze near the horizon (where the distant cloud sea fades out)
 vec3 hazeColor(vec3 rd) {
   vec3 hd = normalize(vec3(rd.x, 0.015, rd.z));
   vec3 c = skyBase(hd);
   c = mix(c, c * 0.85 + uSunCol * 0.12, 0.5);
-  // 惑星の光を受けた遠くの雲海
+  // distant cloud sea lit by the planet
   c += uPLCol * 0.06 * (0.4 + 0.6 * pow(max(dot(hd, normalize(vec3(uPLDir.x, 0.0, uPLDir.z))), 0.0), 4.0));
   return c;
 }
 
-// ---- 海 -------------------------------------------------------
+// ---- Ocean ----------------------------------------------------
 vec3 ocean(vec3 ro, vec3 rd, float t) {
   vec3 p = ro + rd * t;
   vec2 w = p.xz * 1.6;
@@ -423,19 +418,19 @@ vec3 ocean(vec3 ro, vec3 rd, float t) {
   return mix(air, col, exp(-depth * 0.02));
 }
 
-// ---- 仕上げ ---------------------------------------------------
+// ---- Finishing ------------------------------------------------
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
-// ---- 場面の準備（p5.js 版の JS 側の計算）-----------------------
-// smoothstep と同じ形で、a > b の向きにも使える
+// ---- Scene setup (done in JavaScript in the p5.js version) ----
+// smoothstep that also works when a > b
 float sstep(float a, float b, float x) {
   float t = clamp((x - a) / (b - a), 0.0, 1.0);
   return t * t * (3.0 - 2.0 * t);
 }
 
-// 空の色（リニア値）：0 夜 / 1 薄明 / 2 日没 / 3 夕方 / 4 昼
+// Sky colours (linear): 0 night / 1 twilight / 2 sunset / 3 golden hour / 4 day
 void skyKey(int k, out vec3 z, out vec3 h) {
   if (k == 0)      { z = vec3(0.003, 0.007, 0.022); h = vec3(0.012, 0.020, 0.045); }
   else if (k == 1) { z = vec3(0.030, 0.060, 0.180); h = vec3(0.300, 0.240, 0.330); }
@@ -444,7 +439,7 @@ void skyKey(int k, out vec3 z, out vec3 h) {
   else             { z = vec3(0.110, 0.280, 0.700); h = vec3(0.660, 0.800, 0.960); }
 }
 
-// 太陽の高さ e で空の色を移り変わらせる
+// Blend sky colours by sun elevation e
 void skyAt(float e, out vec3 z, out vec3 h) {
   float E[7];
   E[0] = -1.0; E[1] = -0.28; E[2] = -0.12; E[3] = 0.0; E[4] = 0.12; E[5] = 0.35; E[6] = 1.0;
@@ -463,9 +458,9 @@ void skyAt(float e, out vec3 z, out vec3 h) {
   }
 }
 
-// 惑星の色（リニア値）。縞の 4 色、大気の縁の色、環の色
+// Planet colours (linear): 4 band colours, atmosphere rim, rings
 void planetPalette(int i, out vec3 b[4], out vec3 atm, out vec3 rng) {
-  if (i == 0) {   // 琥珀
+  if (i == 0) {   // amber
     b[0] = vec3(0.701, 0.359, 0.133);
     b[1] = vec3(0.399, 0.139, 0.038);
     b[2] = vec3(0.891, 0.730, 0.476);
@@ -473,7 +468,7 @@ void planetPalette(int i, out vec3 b[4], out vec3 atm, out vec3 rng) {
     atm = vec3(1.000, 0.586, 0.284);
     rng = vec3(0.812, 0.652, 0.442);
   }
-  else if (i == 1) {   // 翡翠
+  else if (i == 1) {   // jade
     b[0] = vec3(0.160, 0.488, 0.442);
     b[1] = vec3(0.024, 0.177, 0.251);
     b[2] = vec3(0.632, 0.812, 0.723);
@@ -481,7 +476,7 @@ void planetPalette(int i, out vec3 b[4], out vec3 atm, out vec3 rng) {
     atm = vec3(0.280, 0.752, 1.000);
     rng = vec3(0.573, 0.752, 0.723);
   }
-  else if (i == 2) {   // 珊瑚
+  else if (i == 2) {   // coral
     b[0] = vec3(0.875, 0.284, 0.205);
     b[1] = vec3(0.442, 0.070, 0.101);
     b[2] = vec3(0.966, 0.694, 0.560);
@@ -489,7 +484,7 @@ void planetPalette(int i, out vec3 b[4], out vec3 atm, out vec3 rng) {
     atm = vec3(1.000, 0.359, 0.359);
     rng = vec3(0.891, 0.632, 0.560);
   }
-  else {   // 藍
+  else {   // indigo
     b[0] = vec3(0.101, 0.170, 0.694);
     b[1] = vec3(0.019, 0.038, 0.267);
     b[2] = vec3(0.560, 0.639, 0.941);
@@ -499,7 +494,7 @@ void planetPalette(int i, out vec3 b[4], out vec3 atm, out vec3 rng) {
   }
 }
 
-// 惑星の色は時間で巡る（切り替わりの最後の 15% でフェード）
+// The planet's colours cycle over time (cross-fading over the last 15%)
 void planetColors(float t) {
   float k = t / PLANET_SECONDS;
   int i0 = int(mod(floor(k), 4.0));
@@ -517,7 +512,7 @@ void planetColors(float t) {
   uRingCol = mix(rgA, rgB, e);
 }
 
-// シェーダー本体と同じ地球の影（筋なし）
+// Earth's shadow as in the main shader, without streaks
 float earthLitSimple(vec3 P, vec3 sun) {
   vec3 ax = -sun;
   vec3 q = P + vec3(0.0, RE, 0.0);
@@ -526,7 +521,7 @@ float earthLitSimple(vec3 P, vec3 sun) {
   return sstep(RE - 0.1, RE + 0.4, length(q - ax * al));
 }
 
-// 惑星が雲海を照らす光：見えている面のうち、光を受けている部分を数える
+// Planetshine on the clouds: count how much of the visible face is sunlit
 void planetShine(vec3 sun, vec3 albedo) {
   vec3 pdir = uPlanetDir;
   vec3 C = pdir * PD;
@@ -545,7 +540,7 @@ void planetShine(vec3 sun, vec3 albedo) {
       n += 1.0;
       vec3 N = x * right + y * up - sqrt(1.0 - r2) * pdir;
       vec3 P = C + N * R;
-      if (P.y < 0.0) continue;   // 地平線の下は見えない
+      if (P.y < 0.0) continue;   // below the horizon is hidden
       float w = max(dot(N, sun), 0.0) * earthLitSimple(P, sun);
       sum += w;
       cen += P * w;
@@ -556,16 +551,22 @@ void planetShine(vec3 sun, vec3 albedo) {
   uPLCol = albedo * (sum / n) * 1.8 * PLANETSHINE;
 }
 
-// g：0 = 日暮れ前 / 1 = 夜
+// True once the mouse has been dragged (a plain click does not count).
+// iMouse.xy is the last drag position, abs(iMouse.zw) where the press started.
+bool dragged() {
+  return length(iMouse.xy - abs(iMouse.zw)) > 4.0;
+}
+
+// g: 0 = before dusk / 1 = night
 void setupScene(float g) {
   uPlanetDir = normalize(vec3(0.1, -0.08, 1.0));
   uPlanetR = PLANET_SIZE;
 
-  float e = mix(0.3, -0.45, g);   // 太陽の高さ
-  float az = 3.14159265 - 0.38;   // 太陽は右うしろ
+  float e = mix(0.3, -0.45, g);   // sun elevation
+  float az = 3.14159265 - 0.38;   // the sun is behind, to the right
   uSunDir = vec3(sin(az) * cos(e), sin(e), cos(az) * cos(e));
 
-  // 雲海に届く太陽：低いほど赤く、地平線の下に沈むと届かない
+  // sun on the cloud sea: redder when low, gone once it sets
   float sunI = sstep(-0.035, 0.05, e) * 3.0;
   uSunCol = mix(vec3(1.0, 0.5, 0.24), vec3(1.0, 0.94, 0.86), sstep(0.0, 0.3, e)) * sunI;
 
@@ -580,14 +581,14 @@ void setupScene(float g) {
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   uTime = iTime;
-  // 太陽の高さ：クリック（ドラッグ）するとマウスの横位置で固定。触るまではゆっくり往復する
+  // sun elevation: follows a horizontal drag; until then it cycles slowly between dusk and night
   float g = 0.5 - 0.5 * cos(iTime * 6.2831853 / SWEEP_SECONDS);
-  if (iMouse.x > 0.0) g = clamp(iMouse.x / iResolution.x, 0.0, 1.0);
+  if (dragged()) g = clamp(iMouse.x / iResolution.x, 0.0, 1.0);
   setupScene(g);
 
   vec2 uv = (fragCoord - 0.5 * uRes) / uRes.y * 2.0;
 
-  // カメラ：雲海の上をゆっくり進む。正面に惑星
+  // camera: slowly gliding over the cloud sea, planet ahead
   float tt = uTime;
   vec3 ro = vec3(sin(tt * 0.05) * 3.0, 7.2 + sin(tt * 0.13) * 0.25, tt * uSpeed);
   float yaw   = sin(tt * 0.031) * 0.04;
@@ -640,7 +641,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
           float powder = 1.0 - exp(-d * EXTINCTION * 2.2);
           vec3 S = mix(ambBot, ambTop, smoothstep(0.0, 1.0, y01)) * (0.55 + 0.45 * powder);
 
-          // 太陽（右うしろ）
+          // sun (behind, to the right)
           if (useSun) {
             sunDir = uSunDir;
             float od = lightMarch(p, cov) * EXTINCTION;
@@ -649,7 +650,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                      + 0.18 * exp(-od * 0.0625) * mix(hg(cS, 0.23), hg(cS, -0.07), 0.35);
             S += uSunCol * ms * 5.5 * mix(0.5, 1.0, powder);
           }
-          // 惑星（正面）：雲の縁が銀色に光る
+          // planet (ahead): silver linings on the clouds
           if (usePl) {
             sunDir = uPLDir;
             float od = lightMarch(p, cov) * EXTINCTION;
@@ -681,9 +682,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     }
   } else {
     vec4 pl = planet(rd);
-    // 惑星は大気の向こうにあるので、空の明るさが重なって見える（影の部分も真っ黒にはならない）
+    // the planet is beyond the atmosphere, so sky light adds on top (its shadow is never pitch black)
     bg = bg * (1.0 - 0.55 * pl.a) + stars(rd) * (1.0 - pl.a) + pl.rgb * pl.a;
-    // 惑星の下半分は雲海の霞に沈む
+    // the lower part sinks into the haze over the cloud sea
     bg = mix(bg, hazeColor(rd), exp(-rd.y * 30.0) * 0.75);
   }
 
