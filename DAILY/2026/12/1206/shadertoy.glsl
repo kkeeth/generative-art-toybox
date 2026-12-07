@@ -14,6 +14,7 @@
 #define FLIGHT_SPEED    1.0   // overall scroll speed of the clouds
 #define PALETTE_SECONDS 5.0   // seconds between palette changes
 #define FADE_SECONDS    1.4   // cross-fade time between palettes
+#define NEAR_SPEED      2.5   // extra speed for the nearest cloud layers (1.0 = original)
 // ----------------------------------------------------------------
 
 // Values that the p5.js version passed in from JavaScript; set at the start of mainImage
@@ -596,8 +597,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   // near peaks (rare)
   mountain(col, p, 0.330, 0.190, 1.1, 0.035, 0.12, 127.0, 0.54);
   cloudLayer(col, p, 0.355, 0.075, 3.2,  0.045, 0.16, 53.0, 0.0);
-  cloudLayer(col, p, 0.275, 0.105, 2.2,  0.080, 0.06, 59.0, 0.0);
-  cloudLayer(col, p, 0.170, 0.130, 1.6,  0.140, 0.0,  67.0, 0.0);
+  cloudLayer(col, p, 0.275, 0.105, 2.2,  0.080 * NEAR_SPEED, 0.06, 59.0, 0.0);
+  cloudLayer(col, p, 0.170, 0.130, 1.6,  0.140 * NEAR_SPEED, 0.0,  67.0, 0.0);
   // haze around the horizon
   float hz = smoothstep(HORIZON - 0.12, HORIZON, p.y) * (1.0 - smoothstep(HORIZON, HORIZON + 0.06, p.y));
   col = mix(col, uHaze, hz * 0.45);
@@ -613,7 +614,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   wisps(fgw, p, -uPlaneS * 0.48, 0.035, 1.1, 9.0, 0.95);
   col = mix(col, fgw, below);
 
-  cloudLayer(col, p, 0.060, 0.140, 1.15, 0.240, 0.0,  79.0, 0.0);
+  cloudLayer(col, p, 0.060, 0.140, 1.15, 0.240 * NEAR_SPEED, 0.0,  79.0, 0.0);
 
   // paper texture and vignette
   col *= 0.965 + 0.035 * fbm(fragCoord * 0.35, 2);
