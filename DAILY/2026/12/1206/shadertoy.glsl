@@ -15,7 +15,8 @@
 #define PALETTE_SECONDS 5.0   // seconds between palette changes
 #define FADE_SECONDS    1.4   // cross-fade time between palettes
 #define NEAR_SPEED      2.5   // extra speed for the nearest cloud layers (1.0 = original)
-#define JOURNEY_SECONDS 30.0  // one loop: the plane flies off into the distance and comes back
+#define CRUISE_SECONDS  10.0  // how long it flies straight up close before heading off again
+#define JOURNEY_SECONDS 30.0  // the trip: the plane flies off into the distance and comes back
 #define DEPTH_FAR       3.5   // how far it flies (larger = smaller when farthest)
 #define SUN_GROW        0.8   // how much the sun / moon grows while the plane is far
 #define VANISH          vec2(0.74, 0.50)  // the point it heads for (x: fraction of width, y)
@@ -384,9 +385,18 @@ float baseY(float t) {
   return 0.64 + 0.07 * sin(t * 0.11) + 0.03 * sin(t * 0.27 + 1.3) + sin(t * 0.6) * 0.006;
 }
 
-// How far the plane is at time t: 0 at the start, DEPTH_FAR halfway, then back
+// Phase of the trip at time t (0 .. 2 pi). Each loop the plane first cruises
+// straight up close for CRUISE_SECONDS (phase 0), then flies off and comes back
+// over JOURNEY_SECONDS. The phase eases in and out, so the turns start and end gently.
+float journeyU(float t) {
+  float m = mod(t, CRUISE_SECONDS + JOURNEY_SECONDS) - CRUISE_SECONDS;
+  float x = clamp(m / JOURNEY_SECONDS, 0.0, 1.0);
+  return x * x * (3.0 - 2.0 * x) * 6.2831853;
+}
+
+// How far the plane is at time t: 0 while cruising, DEPTH_FAR halfway through the trip
 float planeDepth(float t) {
-  return DEPTH_FAR * (0.5 - 0.5 * cos(t / JOURNEY_SECONDS * 6.2831853));
+  return DEPTH_FAR * (0.5 - 0.5 * cos(journeyU(t)));
 }
 
 // Where the plane is at time t: xy = position (x as a fraction of width), z = apparent scale.
@@ -394,7 +404,7 @@ float planeDepth(float t) {
 // It drifts a little sideways while away, so it comes back along a different line.
 vec3 planeAt(float t) {
   float ks = 1.0 / (1.0 + planeDepth(t));
-  float side = 0.10 * sin(t / JOURNEY_SECONDS * 6.2831853);
+  float side = 0.10 * sin(journeyU(t));
   vec2 near = vec2(uLayoutX + side, baseY(t));
   return vec3(VANISH + (near - VANISH) * ks, ks);
 }
@@ -660,7 +670,7 @@ void setPlane(float clock) {
   float pitch = clamp(v.y * TILT, -0.4, 0.4) + sin(clock * 0.45) * 0.02;
   // Turning: the nose swings away from us while the plane flies off toward the
   // horizon and back toward us while it returns, banking into each turn
-  float u = clock / JOURNEY_SECONDS * 6.2831853;
+  float u = journeyU(clock);
   float yaw = YAW_MAX * sin(u);
   float bank = -BANK * sin(u);   // level at the start; belly toward us while turning away
   float cy = cos(yaw), sy = sin(yaw);
