@@ -35,6 +35,10 @@ const vec3 BODY     = vec3(0.360, 0.410, 0.500);  // the warden by moonlight (pa
 const vec3 SILVER   = vec3(0.820, 0.860, 0.920);  // the warden lit by lightning
 const vec3 RIM      = vec3(0.780, 0.840, 0.900);  // moonlit outline
 const vec3 EYE      = vec3(1.000, 0.780, 0.350);
+const vec3 VANE_IN  = vec3(0.780, 0.820, 0.890);  // inner vane of a feather (light silver)
+const vec3 VANE_OUT = vec3(0.200, 0.290, 0.450);  // outer vane (steel blue)
+const vec3 TIP      = vec3(0.110, 0.140, 0.210);  // dark band at the feather tips
+const vec3 INK      = vec3(0.025, 0.035, 0.060);  // outlines
 const vec3 BOLT     = vec3(0.780, 0.830, 1.000);
 
 float uTime, aspect, px;
@@ -45,9 +49,9 @@ float uBoltOn;     // 1 while the bolt itself is visible
 vec2  uPos;        // the warden's position (screen units)
 float uS;          // the warden's size
 float uPitch;
-vec2  gWingA[16];  // wing feathers (far 0-7, near 8-15): base ...
-vec2  gWingB[16];  // ... and tip, in body units
-vec2  gWingP[32];  // wing outlines (far 0-15, near 16-31)
+vec2  gWingA[34];  // wing feathers (far 0-16, near 17-33): base ...
+vec2  gWingB[34];  // ... and tip, in body units
+vec2  gSpan[2];    // each wing's projected span direction
 vec2  gTail[24];   // three tail streamers, 8 points each
 vec2  gCrest[6];   // two crest plumes, 3 points each
 
@@ -231,37 +235,73 @@ void swell(inout vec3 col, vec2 p, float base, float amp, float freq, float flow
 
 // ---- The warden -----------------------------------------------
 // Body units: about 1 = tail base to snout, facing right.
-// Wing parts: (u along the wing, v back toward the tail) base, tip; radii.
-void wingPart(int i, out vec4 ab, out vec2 r) {
-  // leading edge: shoulder -> wrist, then the outermost primary to the tip
-  if      (i == 0) { ab = vec4(0.00, 0.00, 0.42, 0.00); r = vec2(0.065, 0.048); }
-  else if (i == 1) { ab = vec4(0.40, 0.00, 0.92, 0.08); r = vec2(0.050, 0.030); }
-  // primaries spread from the wrist
-  else if (i == 2) { ab = vec4(0.42, 0.03, 0.87, 0.18); r = vec2(0.048, 0.030); }
-  else if (i == 3) { ab = vec4(0.41, 0.05, 0.78, 0.28); r = vec2(0.050, 0.030); }
-  else if (i == 4) { ab = vec4(0.39, 0.06, 0.65, 0.35); r = vec2(0.052, 0.030); }
-  // secondaries hang back along the arm
-  else if (i == 5) { ab = vec4(0.31, 0.03, 0.42, 0.38); r = vec2(0.054, 0.030); }
-  else if (i == 6) { ab = vec4(0.19, 0.03, 0.25, 0.40); r = vec2(0.056, 0.032); }
-  else             { ab = vec4(0.07, 0.03, 0.08, 0.38); r = vec2(0.058, 0.034); }
+// Wing feathers: (u along the wing, v back toward the tail) base, tip; width.
+// Drawn from the outermost primary inward, then the coverts and the leading edge on top.
+void wingPart(int i, out vec4 ab, out float wd) {
+  if (i < 6) {                        // secondaries hang back along the arm
+    float fi = float(i);
+    float u = 0.05 + fi * 0.072;
+    ab = vec4(u, 0.02, u + 0.03 + fi * 0.02, 0.50 - fi * 0.008);
+    wd = 0.036;
+  } else if (i < 12) {                // primaries fan out from the hand
+    float k = float(i - 6);
+    float th = radians(70.0 - k * 13.0);
+    float len = 0.50 + k * 0.03;
+    vec2 b = vec2(0.44 + k * 0.014, 0.03 - k * 0.005);
+    ab = vec4(b, b + len * vec2(cos(th), sin(th)));
+    wd = 0.034;
+  } else if (i < 16) {                // coverts: a short row over the arm
+    float k = float(i - 12);
+    float u = 0.06 + k * 0.11;
+    ab = vec4(u, 0.0, u + 0.05, 0.19);
+    wd = 0.046;
+  } else {                            // leading edge
+    ab = vec4(0.0, 0.0, 0.50, 0.02);
+    wd = 0.040;
+  }
 }
 
-// Outline of the wing (u, v) for vertex j (0..15): shoulder, wrist, then the
-// feather tips from the wingtip inward with a notch between each pair, then
-// the trailing edge back at the body
-vec2 wingOutline(int j) {
-  if (j == 0) return vec2(0.0, 0.0);
-  if (j == 1) return vec2(0.42, 0.0);
-  if (j == 15) return vec2(0.0, 0.33);
-  int k = j - 2;             // 0..12
-  int f = k / 2 + 1;         // feather 1..7
-  vec4 ab; vec2 r;
-  wingPart(f, ab, r);
-  if (k % 2 == 0) return ab.zw;
-  vec4 nb; vec2 nr;
-  wingPart(f + 1, nb, nr);
-  // notch: between the two tips, pulled a little toward their bases
-  return mix((ab.zw + nb.zw) * 0.5, (ab.xy + nb.xy) * 0.5, 0.16);
+// A long feather blade from a to b: narrow at the base, full in the middle,
+// rounded at the tip. h = how far along (0..1)
+float sdFeather(vec2 p, vec2 a, vec2 b, float wd, out float h) {
+  vec2 pa = p - a, ba = b - a;
+  h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+  float r = wd * (0.45 + 0.55 * smoothstep(0.0, 0.35, h)) * (1.0 - 0.35 * smoothstep(0.8, 1.0, h));
+  return length(pa - ba * h) - r;
+}
+
+// Fill with an ink outline (a cut-paper piece)
+void paint(inout vec3 col, float d, vec3 fill, float lw, float aa) {
+  col = mix(col, INK, smoothstep(aa, -aa, d));
+  col = mix(col, fill, smoothstep(aa, -aa, d + lw));
+}
+
+// One wing, feather by feather. w = 0: the far wing (in shadow), 1: the near wing
+void drawWing(inout vec3 col, vec2 q, int w, float aa, float lw, float lightSide) {
+  float shade = w == 0 ? 0.62 : 1.0;
+  for (int j = ZERO; j < 17; j++) {
+    // outermost feathers first, so each one's dark leading edge shows past
+    // the next: primaries out -> in, secondaries out -> in, then coverts
+    int i = j < 6 ? 11 - j : j < 12 ? 11 - j : j;
+    vec4 ab; float wd;
+    wingPart(i, ab, wd);
+    vec2 a = gWingA[w * 17 + i], b = gWingB[w * 17 + i];
+    float h;
+    float d = sdFeather(q, a, b, wd, h);
+    if (d > aa * 2.0) continue;
+    // which vane: the inner / trailing side of the feather is lighter
+    vec2 D = ab.zw - ab.xy;
+    vec2 n = vec2(-D.y, D.x);                       // toward the inner vane, in (u, v)
+    vec2 N = gSpan[w] * n.x - vec2(n.y, 0.0);       // ... projected
+    float inner = step(-0.25 * wd, -dot(q - a, normalize(N)));
+    vec3 c = mix(VANE_OUT, VANE_IN, inner);
+    if (i >= 12) c = mix(VANE_IN, VANE_OUT, 0.2);   // coverts and leading edge: one tone
+    // dark tips on the flight feathers
+    if (i < 12) c = mix(c, TIP, smoothstep(0.82, 0.86, h));
+    c *= shade * (0.8 + 0.3 * lightSide);
+    c = mix(c, SILVER * (w == 0 ? 0.75 : 1.0), uFlash * 0.85);
+    paint(col, d, c, lw, aa);
+  }
 }
 
 // Body, neck and head as capsules: a, b, radii
@@ -274,56 +314,23 @@ void bodyPart(int i, out vec4 ab, out vec2 r) {
   else             { ab = vec4(0.50, 0.245, 0.535, 0.228); r = vec2(0.017, 0.007); }
 }
 
-// Distance to one group of parts: 0 = far wing, 1 = everything else.
-// edge = distance to the nearest part outline (for the feather lines).
-float wardenSDF(vec2 q, int group, out float edge) {
+// Body, head, crest and tail streamers
+float bodySDF(vec2 q) {
   float d = 1e9;
-  edge = 1e9;
-  // wing(s): backing polygon (shoulder, feather tips with notches between)
-  for (int w = ZERO; w < 2; w++) {
-    if ((group == 0) != (w == 0)) continue;
-    int o = w * 8;
-    float bd = 1e9, bs = 1.0;
-    vec2 prev = gWingP[w * 16 + 15];
-    for (int j = 0; j < 16; j++) {
-      vec2 v = gWingP[w * 16 + j];
-      vec2 e = prev - v, wv = q - v;
-      vec2 b = wv - e * clamp(dot(wv, e) / dot(e, e), 0.0, 1.0);
-      bd = min(bd, dot(b, b));
-      bvec3 c = bvec3(q.y >= v.y, q.y < prev.y, e.x * wv.y > e.y * wv.x);
-      if (all(c) || all(not(c))) bs = -bs;
-      prev = v;
-    }
-    d = min(d, bs * sqrt(bd));
-    for (int i = 0; i < 8; i++) {
-      vec4 ab; vec2 r;
-      wingPart(i, ab, r);
-      float h;
-      float di = sdCapH(q, gWingA[o + i], gWingB[o + i], r.x, r.y, h);
-      d = min(d, di);
-      if (i > 0) edge = min(edge, abs(di) + (1.0 - smoothstep(0.5, 0.7, h)) * 0.05);
-    }
+  for (int i = ZERO; i < 6; i++) {
+    vec4 ab; vec2 r;
+    bodyPart(i, ab, r);
+    d = min(d, sdCap(q, ab.xy, ab.zw, r.x, r.y));
   }
-  if (group == 1) {
-    for (int i = ZERO; i < 6; i++) {
-      vec4 ab; vec2 r;
-      bodyPart(i, ab, r);
-      float di = sdCap(q, ab.xy, ab.zw, r.x, r.y);
-      d = min(d, di);
-    }
-    // crest plumes
-    for (int k = ZERO; k < 2; k++) {
-      d = min(d, sdCap(q, gCrest[k * 3], gCrest[k * 3 + 1], 0.022 - float(k) * 0.004, 0.011));
-      d = min(d, sdCap(q, gCrest[k * 3 + 1], gCrest[k * 3 + 2], 0.011, 0.002));
-    }
-    // tail streamers
-    for (int k = ZERO; k < 3; k++) {
-      for (int i = 0; i < 7; i++) {
-        float s0 = float(i) / 7.0, s1 = float(i + 1) / 7.0;
-        float di = sdCap(q, gTail[k * 8 + i], gTail[k * 8 + i + 1],
-                         mix(0.060, 0.004, s0), mix(0.060, 0.004, s1));
-        d = min(d, di);
-      }
+  for (int k = ZERO; k < 2; k++) {
+    d = min(d, sdCap(q, gCrest[k * 3], gCrest[k * 3 + 1], 0.022 - float(k) * 0.004, 0.011));
+    d = min(d, sdCap(q, gCrest[k * 3 + 1], gCrest[k * 3 + 2], 0.011, 0.002));
+  }
+  for (int k = ZERO; k < 3; k++) {
+    for (int i = 0; i < 7; i++) {
+      float s0 = float(i) / 7.0, s1 = float(i + 1) / 7.0;
+      d = min(d, sdCap(q, gTail[k * 8 + i], gTail[k * 8 + i + 1],
+                       mix(0.060, 0.004, s0), mix(0.060, 0.004, s1)));
     }
   }
   return d;
@@ -333,34 +340,29 @@ void drawWarden(inout vec3 col, vec2 p) {
   vec2 q = rot(-uPitch) * ((p - uPos) / uS);
   if (length(q - vec2(-0.1, 0.1)) > 1.6) return;
   float aa = px / uS;
+  float lw = max(aa * 1.5, 0.008);
   vec2 L = rot(-uPitch) * normalize(moonPos() - uPos);
-  for (int g = ZERO; g < 2; g++) {
-    // j = 0: the shape; j = 1: nudged toward the moon, for the moonlit rim
-    float d = 0.0, edge = 0.0, rimD = 0.0;
+  float lightSide = clamp(dot(q - vec2(0.0, 0.05), L) * 1.2 + 0.5, 0.0, 1.0);
+  // far wing -> body -> near wing
+  for (int pass = ZERO; pass < 3; pass++) {
+    if (pass != 1) {
+      drawWing(col, q, pass == 0 ? 0 : 1, aa, lw, lightSide);
+      continue;
+    }
+    // body: j = 0 the shape, j = 1 nudged toward the moon for the moonlit rim
+    float d = 0.0, rimD = 0.0;
     for (int j = 0; j < 2; j++) {
-      float e;
-      float dj = wardenSDF(q + L * (j == 0 ? 0.0 : 0.014), g, e);
+      float dj = bodySDF(q + L * (j == 0 ? 0.0 : 0.014));
       if (j == 0) {
-        d = dj; edge = e;
+        d = dj;
         if (d > aa * 2.0) break;
       } else rimD = dj;
     }
     if (d > aa * 2.0) continue;
-    float a = smoothstep(aa, -aa, d);
-    // in silhouette it is dark (the far wing a little hazier); lightning shows its silver body
-    // pale silver-blue by moonlight (the far wing in shadow), white silver in the flash;
-    // brighter toward the moon, darker away from it
-    vec3 base = g == 0 ? BODY * 0.55 : BODY;
-    float side = clamp(dot(q - vec2(0.0, 0.05), L) * 1.2 + 0.5, 0.0, 1.0);
-    vec3 c = base * (0.7 + 0.45 * side);
-    c = mix(c, (g == 0 ? SILVER * 0.7 : SILVER) * (0.85 + 0.15 * side), uFlash);
-    // feather lines along the trailing part of each feather
-    float line = smoothstep(aa * 1.5, 0.0, edge) * step(d, -aa);
-    c = mix(c, c * 0.62, line * 0.8);
-    // moonlit rim on the edges facing the moon
-    float rim = step(0.0, rimD) * step(d, 0.0);
-    c = mix(c, RIM, rim * (g == 0 ? 0.3 : 0.6) * (1.0 - 0.6 * uFlash));
-    col = mix(col, c, a);
+    vec3 c = VANE_IN * (0.75 + 0.35 * lightSide);
+    c = mix(c, mix(c, RIM, 0.8), step(0.0, rimD) * step(d, 0.0) * (1.0 - 0.6 * uFlash));
+    c = mix(c, SILVER, uFlash * 0.85);
+    paint(col, d, c, lw, aa);
   }
   // glowing eye
   float ed = length(q - vec2(0.43, 0.268));
@@ -423,29 +425,15 @@ void setScene(float t) {
     float side = w == 0 ? -1.0 : 1.0;
     vec2 shoulder = vec2(0.02, 0.07 - sv * 0.07 * side);
     vec2 span = vec2(-0.08, cv * sin(ang) - sv * side * cos(ang)) * fold;
-    for (int j = 0; j < 24; j++) {
-      // j < 8: feather bases, < 16: feather tips, else: outline points
-      vec2 uv;
-      if (j < 16) {
-        vec4 ab; vec2 r;
-        wingPart(j % 8, ab, r);
-        uv = j < 8 ? ab.xy : ab.zw;
-      }
-      vec2 o = j < 16 ? uv : vec2(0.0);
-      if (j >= 16) {
-        // two outline points per step (16 in all)
-        vec2 a0 = wingOutline((j - 16) * 2), a1 = wingOutline((j - 16) * 2 + 1);
-        vec2 P0 = shoulder + span * a0.x - vec2(a0.y + sweep * smoothstep(0.4, 1.0, a0.x), 0.0)
-                + vec2(0.0, bend * a0.x * a0.x);
-        vec2 P1 = shoulder + span * a1.x - vec2(a1.y + sweep * smoothstep(0.4, 1.0, a1.x), 0.0)
-                + vec2(0.0, bend * a1.x * a1.x);
-        gWingP[w * 16 + (j - 16) * 2] = P0;
-        gWingP[w * 16 + (j - 16) * 2 + 1] = P1;
-        continue;
-      }
+    gSpan[w] = span;
+    for (int j = 0; j < 34; j++) {
+      // j < 17: feather bases, else feather tips
+      vec4 ab; float wd;
+      wingPart(j % 17, ab, wd);
+      vec2 o = j < 17 ? ab.xy : ab.zw;
       vec2 P = shoulder + span * o.x - vec2(o.y + sweep * smoothstep(0.4, 1.0, o.x), 0.0)
              + vec2(0.0, bend * o.x * o.x);
-      if (j < 8) gWingA[w * 8 + j] = P; else gWingB[w * 8 + j - 8] = P;
+      if (j < 17) gWingA[w * 17 + j] = P; else gWingB[w * 17 + j - 17] = P;
     }
   }
 
