@@ -14,7 +14,7 @@
 #define FLAP_ANGLE      0.95  // how far the wings swing up / down (radians)
 #define VIEW_TILT       0.42  // we see it slightly from above (radians)
 #define FLASH_EVERY     5.5   // average seconds between lightning strikes
-#define WAVE_SPEED      1.0   // speed of the swells
+#define FLY_SPEED       1.0   // how fast it rushes along (the sea and clouds stream past)
 #define RAIN            1.0   // rain amount (0 = none)
 // ----------------------------------------------------------------
 
@@ -134,7 +134,7 @@ vec3 sky(vec2 p) {
   for (int i = ZERO; i < 3; i++) {
     float fi = float(i);
     float sc = 0.8 + fi * 0.6;
-    vec2 c = vec2(p.x * sc + uTime * (0.012 + fi * 0.010) + fi * 7.3, p.y * sc * 2.0 + fi * 3.1);
+    vec2 c = vec2(p.x * sc + uTime * (0.03 + fi * 0.05) * FLY_SPEED * sc + fi * 7.3, p.y * sc * 2.0 + fi * 3.1);
     float n = fbm(c, 4);
     float dens = n + 0.06 - fi * 0.05 + (1.0 - h) * 0.12 - gap * (0.45 - fi * 0.08);
     float m = smoothstep(0.50, 0.505 + px * 4.0, dens);
@@ -167,7 +167,7 @@ vec3 farSea(vec2 p) {
   float dz = HORIZON - p.y;
   float z = 0.05 / max(dz, 0.002);
   vec2 u = vec2((p.x - 0.5 * aspect) * z, z);
-  float n = fbm(vec2(u.x * 1.6 + uTime * 0.04, u.y * 1.1 - uTime * 0.30 * WAVE_SPEED), 4);
+  float n = fbm(vec2((u.x + uTime * 0.25 * FLY_SPEED) * 1.6, u.y * 1.1 - uTime * 0.08), 4);
   float ridge = 1.0 - abs(n * 2.0 - 1.0);
   vec3 col = SEA_DEEP;
   col = mix(col, SEA_MID, step(0.55, ridge));
@@ -186,41 +186,45 @@ vec3 farSea(vec2 p) {
   return col;
 }
 
-// A swell line: rolling waves with pointed crests
-float swellTop(float x, float base, float amp, float freq, float spd, float seed) {
-  float ph = x * freq + uTime * spd * WAVE_SPEED + seed;
+// A swell line: rolling waves with pointed crests. The whole pattern streams
+// to the left at flow (screen units per second): faster for nearer swells.
+float swellTop(float xs, float base, float amp, float freq, float seed) {
+  float ph = xs * freq + seed + uTime * 0.7;   // the waves also roll on their own a little
   float w = 1.0 - pow(abs(sin(ph * 0.5 + 0.35 * sin(ph * 0.31 + seed))), 0.6);
-  float var = 0.55 + 0.45 * noise2(vec2(x * freq * 0.15 + uTime * 0.05, seed));
-  return base + amp * w * var + (fbm(vec2(x * freq * 2.0 + uTime * spd * 0.5, seed), 3) - 0.5) * amp * 0.25;
+  float var = 0.55 + 0.45 * noise2(vec2(xs * freq * 0.15, seed));
+  return base + amp * w * var + (fbm(vec2(xs * freq * 2.0, seed), 3) - 0.5) * amp * 0.25;
 }
 
-void swell(inout vec3 col, vec2 p, float base, float amp, float freq, float spd, float seed, float near) {
-  float top = swellTop(p.x, base, amp, freq, spd, seed);
+void swell(inout vec3 col, vec2 p, float base, float amp, float freq, float flow, float seed, float near) {
+  float xs = p.x + uTime * flow * FLY_SPEED;   // position on the moving water
+  float top = swellTop(xs, base, amp, freq, seed);
   float d = top - p.y;
-  // spray: drifting droplets just above the crests
+  float crest = smoothstep(0.55, 0.95, (top - base) / amp);
+  // spray: droplets torn off the crests, streaking back
   if (d < 0.0 && d > -amp * 0.8) {
-    vec2 g = vec2(p.x * 120.0 + uTime * 6.0, p.y * 120.0 + uTime * 10.0);
+    vec2 g = vec2((xs + uTime * 0.3) * 90.0, (p.y + uTime * 0.05) * 160.0);
     float h = hash12(floor(g) + seed);
-    float crest = smoothstep(0.75, 1.0, (top - base) / amp);
-    float drop = step(0.93, h) * smoothstep(0.35, 0.0, length(fract(g) - 0.5) - 0.1);
-    col = mix(col, FOAM, drop * crest * smoothstep(-amp * 0.8, 0.0, d) * 0.8);
+    vec2 f = fract(g) - 0.5;
+    float drop = step(0.92, h) * smoothstep(0.12, 0.0, abs(f.y)) * smoothstep(0.5, 0.2, abs(f.x));
+    col = mix(col, FOAM, drop * smoothstep(0.75, 1.0, (top - base) / amp) * smoothstep(-amp * 0.8, 0.0, d) * 0.8);
   }
   if (d < -px) return;
   float a = smoothstep(-px, px, d);
-  float depth = d / amp;
-  vec3 c = mix(SEA_HI, SEA_MID, step(0.25, depth));
-  c = mix(c, SEA_DEEP, step(0.9, depth));
-  // foam caps along the crest, and foam streaks on the face
-  float crest = smoothstep(0.55, 0.95, (top - base) / amp);
-  float streak = fbm(vec2(p.x * 9.0 + uTime * spd * 0.8, p.y * 40.0) + seed, 3);
-  float foam = step(depth, 0.06 + 0.12 * crest) + step(0.68, streak) * step(depth, 0.7) * crest;
-  c = mix(c, FOAM * mix(0.75, 1.0, near), clamp(foam, 0.0, 1.0) * 0.9);
+  // one solid body of water: lighter toward the top, in two flat tones split at a
+  // wobbly height (not following the crest outline, so nothing seems to show through)
+  float hgt = (p.y - base) / amp + (noise2(vec2(xs * 6.0, p.y * 3.0 + seed)) - 0.5) * 0.35;
+  vec3 c = near > 0.5 ? mix(SEA_DEEP * 0.8, SEA_MID * 0.7, step(0.2, hgt))
+                      : mix(SEA_MID * 0.75, SEA_MID * 1.15, step(0.25, hgt));
+  // foam cap along the crest, and foam streaks on the upper face
+  float streak = fbm(vec2(xs * 9.0, p.y * 40.0) + seed, 3);
+  float foam = step(d, amp * (0.05 + 0.10 * crest)) + step(0.68, streak) * step(0.3, hgt) * crest;
+  c = mix(c, FOAM * mix(0.7, 1.0, near), clamp(foam, 0.0, 1.0) * 0.9);
   // the moon path continues on the swell faces
   vec2 mp = moonPos();
   float column = exp(-pow((p.x - mp.x + 0.03) / (0.10 + near * 0.08), 2.0));
-  float glit = step(0.74, noise2(vec2(p.x * 45.0 + uTime * spd, p.y * 160.0 + seed)));
-  c = mix(c, MOON * 0.8, glit * column * step(0.1, depth) * 0.6);
-  c += BOLT * uFlash * 0.18 * (1.0 - depth * 0.5);
+  float glit = step(0.74, noise2(vec2(xs * 45.0, p.y * 160.0 + seed)));
+  c = mix(c, MOON * 0.8, glit * column * step(amp * 0.12, d) * 0.6);
+  c += BOLT * uFlash * 0.15;
   col = mix(col, c, a);
 }
 
@@ -354,7 +358,8 @@ void rain(inout vec3 col, vec2 p) {
     float fi = float(i);
     float sc = 26.0 + fi * 22.0;
     vec2 r = p * sc;
-    r.x += r.y * 0.28;                     // slanted by the wind
+    r.x += r.y * 0.55;                     // slanted by the head wind
+    r.x += uTime * sc * 0.9 * FLY_SPEED;
     r.y += uTime * (26.0 + fi * 18.0);
     float cx = floor(r.x);
     float h = hash12(vec2(cx, fi * 13.0));
@@ -441,7 +446,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   for (int i = ZERO; i < 2; i++) {
     if (i == 1) drawWarden(col, p);
     swell(col, p, i == 0 ? 0.21 : 0.00, i == 0 ? 0.09 : 0.20, i == 0 ? 7.0 : 3.6,
-          i == 0 ? 0.9 : 1.4, i == 0 ? 3.0 : 11.0, float(i));
+          i == 0 ? 0.55 : 1.4, i == 0 ? 3.0 : 11.0, float(i));
   }
   rain(col, p);
 
