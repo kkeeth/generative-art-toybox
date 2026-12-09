@@ -45,8 +45,9 @@ float uBoltOn;     // 1 while the bolt itself is visible
 vec2  uPos;        // the warden's position (screen units)
 float uS;          // the warden's size
 float uPitch;
-vec2  gWingA[14];  // wing parts (far 0-6, near 7-13): base ...
-vec2  gWingB[14];  // ... and tip, in body units
+vec2  gWingA[16];  // wing feathers (far 0-7, near 8-15): base ...
+vec2  gWingB[16];  // ... and tip, in body units
+vec2  gWingP[32];  // wing outlines (far 0-15, near 16-31)
 vec2  gTail[24];   // three tail streamers, 8 points each
 vec2  gCrest[6];   // two crest plumes, 3 points each
 
@@ -232,13 +233,35 @@ void swell(inout vec3 col, vec2 p, float base, float amp, float freq, float flow
 // Body units: about 1 = tail base to snout, facing right.
 // Wing parts: (u along the wing, v back toward the tail) base, tip; radii.
 void wingPart(int i, out vec4 ab, out vec2 r) {
-  if      (i == 0) { ab = vec4(0.00, 0.02, 0.46, 0.06); r = vec2(0.075, 0.050); }  // arm
-  else if (i == 1) { ab = vec4(0.42, 0.05, 0.94, 0.16); r = vec2(0.058, 0.026); }  // primaries
-  else if (i == 2) { ab = vec4(0.38, 0.08, 0.90, 0.32); r = vec2(0.060, 0.026); }
-  else if (i == 3) { ab = vec4(0.30, 0.11, 0.80, 0.45); r = vec2(0.060, 0.026); }
-  else if (i == 4) { ab = vec4(0.20, 0.11, 0.60, 0.54); r = vec2(0.062, 0.028); }
-  else if (i == 5) { ab = vec4(0.10, 0.10, 0.38, 0.56); r = vec2(0.064, 0.030); }  // secondaries
-  else             { ab = vec4(0.02, 0.09, 0.15, 0.50); r = vec2(0.066, 0.032); }
+  // leading edge: shoulder -> wrist, then the outermost primary to the tip
+  if      (i == 0) { ab = vec4(0.00, 0.00, 0.42, 0.00); r = vec2(0.065, 0.048); }
+  else if (i == 1) { ab = vec4(0.40, 0.00, 0.92, 0.08); r = vec2(0.050, 0.030); }
+  // primaries spread from the wrist
+  else if (i == 2) { ab = vec4(0.42, 0.03, 0.87, 0.18); r = vec2(0.048, 0.030); }
+  else if (i == 3) { ab = vec4(0.41, 0.05, 0.78, 0.28); r = vec2(0.050, 0.030); }
+  else if (i == 4) { ab = vec4(0.39, 0.06, 0.65, 0.35); r = vec2(0.052, 0.030); }
+  // secondaries hang back along the arm
+  else if (i == 5) { ab = vec4(0.31, 0.03, 0.42, 0.38); r = vec2(0.054, 0.030); }
+  else if (i == 6) { ab = vec4(0.19, 0.03, 0.25, 0.40); r = vec2(0.056, 0.032); }
+  else             { ab = vec4(0.07, 0.03, 0.08, 0.38); r = vec2(0.058, 0.034); }
+}
+
+// Outline of the wing (u, v) for vertex j (0..15): shoulder, wrist, then the
+// feather tips from the wingtip inward with a notch between each pair, then
+// the trailing edge back at the body
+vec2 wingOutline(int j) {
+  if (j == 0) return vec2(0.0, 0.0);
+  if (j == 1) return vec2(0.42, 0.0);
+  if (j == 15) return vec2(0.0, 0.33);
+  int k = j - 2;             // 0..12
+  int f = k / 2 + 1;         // feather 1..7
+  vec4 ab; vec2 r;
+  wingPart(f, ab, r);
+  if (k % 2 == 0) return ab.zw;
+  vec4 nb; vec2 nr;
+  wingPart(f + 1, nb, nr);
+  // notch: between the two tips, pulled a little toward their bases
+  return mix((ab.zw + nb.zw) * 0.5, (ab.xy + nb.xy) * 0.5, 0.16);
 }
 
 // Body, neck and head as capsules: a, b, radii
@@ -259,18 +282,11 @@ float wardenSDF(vec2 q, int group, out float edge) {
   // wing(s): backing polygon (shoulder, feather tips with notches between)
   for (int w = ZERO; w < 2; w++) {
     if ((group == 0) != (w == 0)) continue;
-    int o = w * 7;
-    vec2 sh = gWingA[o];
+    int o = w * 8;
     float bd = 1e9, bs = 1.0;
-    vec2 prev = gWingA[o + 6];
-    for (int j = 0; j < 13; j++) {
-      vec2 v;
-      if (j == 0) v = sh;
-      else if (j == 12) v = gWingA[o + 6];
-      else {
-        int f = (j + 1) / 2;
-        v = j % 2 == 1 ? gWingB[o + f] : mix(sh, (gWingB[o + f - 1] + gWingB[o + f]) * 0.5, 0.9);
-      }
+    vec2 prev = gWingP[w * 16 + 15];
+    for (int j = 0; j < 16; j++) {
+      vec2 v = gWingP[w * 16 + j];
       vec2 e = prev - v, wv = q - v;
       vec2 b = wv - e * clamp(dot(wv, e) / dot(e, e), 0.0, 1.0);
       bd = min(bd, dot(b, b));
@@ -279,13 +295,13 @@ float wardenSDF(vec2 q, int group, out float edge) {
       prev = v;
     }
     d = min(d, bs * sqrt(bd));
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
       vec4 ab; vec2 r;
       wingPart(i, ab, r);
       float h;
       float di = sdCapH(q, gWingA[o + i], gWingB[o + i], r.x, r.y, h);
       d = min(d, di);
-      if (i > 0) edge = min(edge, abs(di) + (1.0 - smoothstep(0.25, 0.5, h)) * 0.05);
+      if (i > 0) edge = min(edge, abs(di) + (1.0 - smoothstep(0.5, 0.7, h)) * 0.05);
     }
   }
   if (group == 1) {
@@ -387,28 +403,49 @@ void setScene(float t) {
   uBoltSeed = k * 3.7;
 
   // where it flies
-  uS = min(0.36, 0.60 * aspect);
+  uS = min(0.31, 0.52 * aspect);
   float ph = t / BEAT_SECONDS * 6.2831853;
   float y = dragged() ? mix(0.48, 0.72, clamp(iMouse.y / iResolution.y, 0.0, 1.0))
                       : 0.58 + 0.035 * sin(t * 0.17) + 0.015 * sin(t * 0.41);
   uPos = vec2((0.40 + 0.02 * sin(t * 0.13)) * aspect, y - 0.04 * uS * cos(ph));  // rises on each downstroke
   uPitch = 0.05 * sin(ph - 0.8) + 0.04 * cos(t * 0.17);
 
-  // wings: each swings about the body's long axis; seen a little from above
+  // wings: each swings about the body's long axis; seen a little from above.
+  // On the upstroke the wing folds a little and the hand sweeps back; the
+  // tip bends behind the beat, like a flexible wing.
   float ang = 0.25 + FLAP_ANGLE * sin(ph + 0.45 * sin(ph));   // quicker downstroke
-  float fold = 1.0 - 0.22 * max(cos(ph), 0.0);                 // folds a little on the upstroke
+  float up = max(cos(ph), 0.0);                                // 1 at mid upstroke
+  float fold = 1.0 - 0.15 * up;
+  float sweep = 0.22 * up;
+  float bend = -0.10 * sin(ph);                                // tip lags the beat
   float cv = cos(VIEW_TILT), sv = sin(VIEW_TILT);
   for (int w = ZERO; w < 2; w++) {
     float side = w == 0 ? -1.0 : 1.0;
     vec2 shoulder = vec2(0.02, 0.07 - sv * 0.07 * side);
-    vec2 span = vec2(-0.10, cv * sin(ang) - sv * side * cos(ang)) * fold;
-    // the wingtip feathers lag behind the beat a little
-    float lag = 0.06 * sin(ph - 1.2);
-    for (int i = 0; i < 7; i++) {
-      vec4 ab; vec2 r;
-      wingPart(i, ab, r);
-      gWingA[w * 7 + i] = shoulder + span * ab.x - vec2(ab.y, 0.0);
-      gWingB[w * 7 + i] = shoulder + span * ab.z - vec2(ab.w, 0.0) + vec2(0.0, lag * ab.z * side * 0.0 + lag * ab.z);
+    vec2 span = vec2(-0.08, cv * sin(ang) - sv * side * cos(ang)) * fold;
+    for (int j = 0; j < 24; j++) {
+      // j < 8: feather bases, < 16: feather tips, else: outline points
+      vec2 uv;
+      if (j < 16) {
+        vec4 ab; vec2 r;
+        wingPart(j % 8, ab, r);
+        uv = j < 8 ? ab.xy : ab.zw;
+      }
+      vec2 o = j < 16 ? uv : vec2(0.0);
+      if (j >= 16) {
+        // two outline points per step (16 in all)
+        vec2 a0 = wingOutline((j - 16) * 2), a1 = wingOutline((j - 16) * 2 + 1);
+        vec2 P0 = shoulder + span * a0.x - vec2(a0.y + sweep * smoothstep(0.4, 1.0, a0.x), 0.0)
+                + vec2(0.0, bend * a0.x * a0.x);
+        vec2 P1 = shoulder + span * a1.x - vec2(a1.y + sweep * smoothstep(0.4, 1.0, a1.x), 0.0)
+                + vec2(0.0, bend * a1.x * a1.x);
+        gWingP[w * 16 + (j - 16) * 2] = P0;
+        gWingP[w * 16 + (j - 16) * 2 + 1] = P1;
+        continue;
+      }
+      vec2 P = shoulder + span * o.x - vec2(o.y + sweep * smoothstep(0.4, 1.0, o.x), 0.0)
+             + vec2(0.0, bend * o.x * o.x);
+      if (j < 8) gWingA[w * 8 + j] = P; else gWingB[w * 8 + j - 8] = P;
     }
   }
 
