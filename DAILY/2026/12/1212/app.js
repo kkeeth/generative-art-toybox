@@ -21,6 +21,7 @@ let CYCLE_FRAMES  = 2700;    // 1 サイクル = 浮かび上がって消える�
 let MAX_PARTICLES = 3200;
 let REVEAL        = 3.0;      // 1 回の通過で絵の色に近づく量（大きいほど早く浮かぶ）
 let GLOW          = 1.0;     // 通過する光の明るさ
+let WHITE_GREY    = 100;     // 背景が白い絵のとき、白をこの灰色まで落とす（0-255）
 // ----------------------------------------------------------------
 
 const BG = [6, 7, 14];
@@ -80,6 +81,34 @@ function buildMap() {
   }
   colorMap.loadPixels();
   mapPx = colorMap.pixels;
+  if (maps.length > 0) tameWhite();
+}
+
+// 背景が白い絵はそのままだと眩しすぎるので、白っぽい所を灰色に落とす。
+// 絵の縁の半分以上が白なら「背景が白」とみなす
+function tameWhite() {
+  const x0 = Math.ceil(fit.x) + 1, y0 = Math.ceil(fit.y) + 1;
+  const x1 = Math.floor(fit.x + fit.w) - 2, y1 = Math.floor(fit.y + fit.h) - 2;
+  const lo = (k) => Math.min(mapPx[k], mapPx[k + 1], mapPx[k + 2]);
+  let n = 0, white = 0;
+  for (let x = x0; x <= x1; x += 4) {
+    for (const y of [y0, y1]) { n++; if (lo((y * width + x) * 4) > 215) white++; }
+  }
+  for (let y = y0; y <= y1; y += 4) {
+    for (const x of [x0, x1]) { n++; if (lo((y * width + x) * 4) > 215) white++; }
+  }
+  if (n === 0 || white / n < 0.5) return;
+
+  for (let y = y0 - 1; y <= y1 + 1; y++) {
+    for (let x = x0 - 1; x <= x1 + 1; x++) {
+      const k = (y * width + x) * 4;
+      const mn = lo(k), mx = Math.max(mapPx[k], mapPx[k + 1], mapPx[k + 2]);
+      // 明るくて色味の薄いところほど強く灰色へ
+      const t = constrain((mn - 170) / 60, 0, 1) * constrain(1 - (mx - mn) / 70, 0, 1);
+      if (t <= 0) continue;
+      for (let i = 0; i < 3; i++) mapPx[k + i] = mapPx[k + i] + (WHITE_GREY - mapPx[k + i]) * t;
+    }
+  }
 }
 
 // デモの絵：月の夜の海（画像を読み込む前に使う）
