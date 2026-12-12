@@ -314,12 +314,17 @@ function hud(phase) {
 // ---- 入力 -------------------------------------------------------
 function onDrop(file) {
   if (!file || file.type !== 'image') return;
-  loadImage(file.data, (img) => {
+  // loadImage は内部で fetch を使い、埋め込み先によっては拒否されるため <img> で直接読む
+  const el = new Image();
+  el.onload = () => {
+    const img = createImage(el.naturalWidth, el.naturalHeight);
+    img.drawingContext.drawImage(el, 0, 0);
     maps.push(img);
     mapIndex = maps.length - 1;   // 読み込んだ絵をすぐ映す
     buildMap();
     nextCycle(false);
-  });
+  };
+  el.src = file.data;
 }
 
 function keyPressed() {
