@@ -19,7 +19,7 @@ let FIELD_DRIFT   = 0.00015; // 流れ場そのものが変わっていく速さ
 let EDGE_FOLLOW   = 2.2;     // 絵の輪郭に沿って流れる強さ（0 = 流れ場だけ）
 let CYCLE_FRAMES  = 2700;    // 1 サイクル = 浮かび上がって消えるまで（約 45 秒）
 let MAX_PARTICLES = 3200;
-let REVEAL        = 10.0;     // 1 回の通過で絵の色に近づく量（大きいほど早く浮かぶ）
+let REVEAL        = 3.0;      // 1 回の通過で絵の色に近づく量（大きいほど早く浮かぶ）
 let GLOW          = 1.0;     // 通過する光の明るさ
 // ----------------------------------------------------------------
 
@@ -186,14 +186,17 @@ function fieldAt(x, y, t, p) {
   return [vx / m, vy / m];
 }
 
-function spawn() {
+// 生まれる場所は絵の中心付近から始まり、時間とともに外へ広がる
+function spawn(spread) {
+  const a = random(TWO_PI);
+  const r = pow(random(), 1.5) * spread;
   particles.push({
-    x: fit.x + random(fit.w),
-    y: fit.y + random(fit.h),
+    x: constrain(fit.x + fit.w * (0.5 + cos(a) * r), fit.x, fit.x + fit.w - 1),
+    y: constrain(fit.y + fit.h * (0.5 + sin(a) * r), fit.y, fit.y + fit.h - 1),
     vx: 0, vy: 0,
     sp: random(0.9, 2.2),
     life: 1,
-    decay: random(0.0025, 0.007),
+    decay: random(0.0018, 0.005),
     w: random(0.6, 1.8),
     dir: random() < 0.5 ? 1 : -1,
     gust: random(1000),
@@ -209,18 +212,21 @@ function draw() {
 
   // サイクル：浮かび上がる → 満ちる → ほどける → 無
   // 0.00-0.45 浮かぶ / 0.45-0.65 満ちる / 0.65-0.88 ほどける / 0.88-1.00 無
+  // はじめは数本の光だけ。じわじわ増えて、絵がゆっくり現れる
   let intensity;
-  if (phase < 0.45)      intensity = 0.35 + 0.65 * pow(phase / 0.45, 0.8);
+  if (phase < 0.45)      intensity = 0.03 + 0.97 * pow(phase / 0.45, 1.7);
   else if (phase < 0.65) intensity = 1;
   else if (phase < 0.88) intensity = pow(1 - (phase - 0.65) / 0.23, 2.0);
   else                   intensity = 0;
 
-  const emit = floor(intensity * 40);
-  for (let i = 0; i < emit && particles.length < MAX_PARTICLES; i++) spawn();
+  const emit = intensity * 34;
+  const spread = 0.12 + 0.6 * min(phase / 0.4, 1);   // 中心から外へ広がる
+  const n = floor(emit) + (random() < emit % 1 ? 1 : 0);
+  for (let i = 0; i < n && particles.length < MAX_PARTICLES; i++) spawn(spread);
 
   // 光の層はすぐ褪せる
   trail.noStroke();
-  trail.fill(0, 0, 0, 26);
+  trail.fill(0, 0, 0, 12);
   trail.rect(0, 0, width, height);
 
   const t = frameCount * FIELD_DRIFT;
