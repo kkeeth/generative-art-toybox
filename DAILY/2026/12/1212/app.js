@@ -34,7 +34,7 @@ let fit;              // 絵の置き場所 {x, y, w, h}
 let trail;            // 通過する光：すぐ褪せる層（加算で重ねる）
 let residue;          // 浮かび上がる絵：ゆっくり溜まる層
 let particles = [];
-let cycleStart = 0;
+let cycleFrame = 0;   // サイクル内の経過フレーム（frameCount は saveGif が巻き戻すので使わない）
 let showHud = true;
 let fileInput;
 
@@ -235,9 +235,8 @@ function spawn(spread) {
 
 // ---- 描画 -------------------------------------------------------
 function draw() {
-  const f = frameCount - cycleStart;
-  if (f >= CYCLE_FRAMES) nextCycle(true);
-  const phase = (frameCount - cycleStart) / CYCLE_FRAMES;
+  if (cycleFrame >= CYCLE_FRAMES) nextCycle(true);
+  const phase = cycleFrame++ / CYCLE_FRAMES;
 
   // サイクル：浮かび上がる → 満ちる → ほどける → 無
   // 0.00-0.45 浮かぶ / 0.45-0.65 満ちる / 0.65-0.88 ほどける / 0.88-1.00 無
@@ -312,7 +311,7 @@ function draw() {
 }
 
 function nextCycle(advance) {
-  cycleStart = frameCount;
+  cycleFrame = 0;
   particles = [];
   if (advance && maps.length > 1) {
     mapIndex = (mapIndex + 1) % maps.length;
