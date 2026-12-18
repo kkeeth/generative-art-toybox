@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<!--
+    THIS IS A TEMPLATE THAT SHOULD BE USED EVERY TIME AND MODIFIED.
+    WHAT TO KEEP:
+    ✓ Overall structure (header, sidebar, main content)
+    ✓ Anthropic branding (colors, fonts, layout)
+    ✓ Seed navigation section (always include this)
+    ✓ Self-contained artifact (everything inline)
+
+    WHAT TO CREATIVELY EDIT:
+    ✗ The p5.js algorithm (implement YOUR vision)
+    ✗ The parameters (define what YOUR art needs)
+    ✗ The UI controls (match YOUR parameters)
+
+    Let your philosophy guide the implementation.
+    The world is your oyster - be creative!
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Afterglow concourse</title>
+    <meta name="claude:search" content="A generative art piece made with p5.js. Thousands of grey particles stream toward a vanishing point like a long-exposure photograph of a morning concourse, while a faint wave from the viewer ignites a rare few in different colours that drift slightly against the flow. A sidebar has seed controls and sliders for crowd, lit ratio, vantage, divergence, resonance and memory.">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/p5.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&family=Lora:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        /* Anthropic Brand Colors */
+        :root {
+            --anthropic-dark: #141413;
+            --anthropic-light: #faf9f5;
+            --anthropic-mid-gray: #b0aea5;
+            --anthropic-light-gray: #e8e6dc;
+            --anthropic-orange: #d97757;
+            --anthropic-blue: #6a9bcc;
+            --anthropic-green: #788c5d;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Poppins', sans-serif;
+            background: linear-gradient(135deg, var(--anthropic-light) 0%, #f5f3ee 100%);
+            min-height: 100vh;
+            color: var(--anthropic-dark);
+        }
+
+        .container {
+            display: flex;
+            min-height: 100vh;
+            padding: 20px;
+            gap: 20px;
+        }
+
+        /* Sidebar */
+        .sidebar {
+            width: 320px;
+            flex-shrink: 0;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            padding: 24px;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(20, 20, 19, 0.1);
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+
+        .sidebar h1 {
+            font-family: 'Lora', serif;
+            font-size: 24px;
+            font-weight: 500;
+            color: var(--anthropic-dark);
+            margin-bottom: 8px;
+        }
+
+        .sidebar .subtitle {
+            color: var(--anthropic-mid-gray);
+            font-size: 14px;
+            margin-bottom: 32px;
+            line-height: 1.4;
+        }
+
+        /* Control Sections */
+        .control-section {
+            margin-bottom: 32px;
+        }
+
+        .control-section h3 {
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--anthropic-dark);
+            margin-bottom: 16px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .control-section h3::before {
+            content: '•';
+            color: var(--anthropic-orange);
+            font-weight: bold;
+        }
+
+        /* Seed Controls */
+        .seed-input {
+            width: 100%;
+            background: var(--anthropic-light);
+            padding: 12px;
+            border-radius: 8px;
+            font-family: 'Courier New', monospace;
+            font-size: 14px;
+            margin-bottom: 12px;
+            border: 1px solid var(--anthropic-light-gray);
+            text-align: center;
+        }
+
+        .seed-input:focus {
+            outline: none;
+            border-color: var(--anthropic-orange);
+            box-shadow: 0 0 0 2px rgba(217, 119, 87, 0.1);
+            background: white;
+        }
+
+        .seed-controls {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+
+        .regen-button {
+            margin-bottom: 0;
+        }
+
+        /* Parameter Controls */
+        .control-group {
+            margin-bottom: 20px;
+        }
+
+        .control-group label {
+            display: block;
+            font-size: 14px;
+            font-weight: 500;
+            color: var(--anthropic-dark);
+            margin-bottom: 8px;
+        }
+
+        .slider-container {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .slider-container input[type="range"] {
+            flex: 1;
+            height: 4px;
+            background: var(--anthropic-light-gray);
+            border-radius: 2px;
+            outline: none;
+            -webkit-appearance: none;
+        }
+
+        .slider-container input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            background: var(--anthropic-orange);
+            border-radius: 50%;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .slider-container input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.1);
+            background: #c86641;
+        }
+
+        .slider-container input[type="range"]::-moz-range-thumb {
+            width: 16px;
+            height: 16px;
+            background: var(--anthropic-orange);
+            border-radius: 50%;
+            border: none;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .value-display {
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            color: var(--anthropic-mid-gray);
+            min-width: 60px;
+            text-align: right;
+        }
+
+        /* Color Pickers */
+        .color-group {
+            margin-bottom: 16px;
+        }
+
+        .color-group label {
+            display: block;
+            font-size: 12px;
+            color: var(--anthropic-mid-gray);
+            margin-bottom: 4px;
+        }
+
+        .color-picker-container {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .color-picker-container input[type="color"] {
+            width: 32px;
+            height: 32px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            background: none;
+            padding: 0;
+        }
+
+        .color-value {
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            color: var(--anthropic-mid-gray);
+        }
+
+        /* Buttons */
+        .button {
+            background: var(--anthropic-orange);
+            color: white;
+            border: none;
+            padding: 10px 16px;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            width: 100%;
+        }
+
+        .button:hover {
+            background: #c86641;
+            transform: translateY(-1px);
+        }
+
+        .button:active {
+            transform: translateY(0);
+        }
+
+        .button.secondary {
+            background: var(--anthropic-blue);
+        }
+
+        .button.secondary:hover {
+            background: #5a8bb8;
+        }
+
+        .button.tertiary {
+            background: var(--anthropic-green);
+        }
+
+        .button.tertiary:hover {
+            background: #6b7b52;
+        }
+
+        .button-row {
+            display: flex;
+            gap: 8px;
+        }
+
+        .button-row .button {
+            flex: 1;
+        }
+
+        /* Canvas Area */
+        .canvas-area {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 0;
+        }
+
+        #canvas-container {
+            width: 100%;
+            max-width: 1000px;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 20px 40px rgba(20, 20, 19, 0.1);
+            background: white;
+        }
+
+        #canvas-container canvas {
+            display: block;
+            width: 100% !important;
+            height: auto !important;
+        }
+
+        /* Loading State */
+        .loading {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            color: var(--anthropic-mid-gray);
+        }
+
+        /* Responsive - Stack on mobile */
+        @media (max-width: 600px) {
+            .container {
+                flex-direction: column;
+            }
+
+            .sidebar {
+                width: 100%;
+            }
+
+            .canvas-area {
+                padding: 20px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Control Sidebar -->
+        <div class="sidebar">
+            <!-- Headers (CUSTOMIZE THIS FOR YOUR ART) -->
+            <h1>Afterglow Concourse</h1>
+            <div class="subtitle">残光の通路。灰色の流れの中で、半歩ずれた千分の五だけが光になる。</div>
+
+            <!-- Seed Section (ALWAYS KEEP THIS) -->
+            <div class="control-section">
+                <h3>Seed</h3>
+                <input type="number" id="seed-input" class="seed-input" value="12345" onchange="updateSeed()">
+                <div class="seed-controls">
+                    <button class="button secondary" onclick="previousSeed()">← Prev</button>
+                    <button class="button secondary" onclick="nextSeed()">Next →</button>
+                </div>
+                <button class="button tertiary regen-button" onclick="randomSeedAndUpdate()">↻ Random</button>
+            </div>
+
+            <!-- Parameters Section (CUSTOMIZE THIS FOR YOUR ART) -->
+            <div class="control-section">
+                <h3>Parameters</h3>
+                <div class="control-group">
+                    <label>人の数（粒子）</label>
+                    <div class="slider-container">
+                        <input type="range" id="crowd" min="1500" max="8000" step="250" value="4500" oninput="updateParam('crowd', this.value)">
+                        <span class="value-display" id="crowd-value">4500</span>
+                    </div>
+                </div>
+                <div class="control-group">
+                    <label>灯る割合（%）</label>
+                    <div class="slider-container">
+                        <input type="range" id="litRatio" min="0.1" max="2" step="0.1" value="0.5" oninput="updateParam('litRatio', this.value)">
+                        <span class="value-display" id="litRatio-value">0.5</span>
+                    </div>
+                </div>
+                <div class="control-group">
+                    <label>視点の高さ</label>
+                    <div class="slider-container">
+                        <input type="range" id="vantage" min="0" max="1" step="0.05" value="0.35" oninput="updateParam('vantage', this.value)">
+                        <span class="value-display" id="vantage-value">0.35</span>
+                    </div>
+                </div>
+                <div class="control-group">
+                    <label>光のずれ（流れとの角度）</label>
+                    <div class="slider-container">
+                        <input type="range" id="divergence" min="0" max="1" step="0.05" value="0.35" oninput="updateParam('divergence', this.value)">
+                        <span class="value-display" id="divergence-value">0.35</span>
+                    </div>
+                </div>
+                <div class="control-group">
+                    <label>大きな光の出にくさ</label>
+                    <div class="slider-container">
+                        <input type="range" id="resonance" min="1" max="6" step="0.5" value="3" oninput="updateParam('resonance', this.value)">
+                        <span class="value-display" id="resonance-value">3</span>
+                    </div>
+                </div>
+                <div class="control-group">
+                    <label>残る温度（次の世代へ）</label>
+                    <div class="slider-container">
+                        <input type="range" id="memory" min="0" max="1" step="0.05" value="0.4" oninput="updateParam('memory', this.value)">
+                        <span class="value-display" id="memory-value">0.4</span>
+                    </div>
+                </div>
+                <div class="control-group">
+                    <label>露光の長さ</label>
+                    <div class="slider-container">
+                        <input type="range" id="exposure" min="0.5" max="0.99" step="0.01" value="0.9" oninput="updateParam('exposure', this.value)">
+                        <span class="value-display" id="exposure-value">0.9</span>
+                    </div>
+                </div>
+                <div class="control-group">
+                    <label>波の間隔（秒）</label>
+                    <div class="slider-container">
+                        <input type="range" id="waveEvery" min="3" max="20" step="1" value="8" oninput="updateParam('waveEvery', this.value)">
+                        <span class="value-display" id="waveEvery-value">8</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Actions Section (ALWAYS KEEP THIS) -->
+            <div class="control-section">
+                <h3>Actions</h3>
+                <div class="button-row">
+                    <button class="button" onclick="initializeSystem()">Regenerate</button>
+                    <button class="button" onclick="resetParameters()">Reset</button>
+                </div>
+                <div class="button-row" style="margin-top:8px">
+                    <button class="button secondary" onclick="saveCanvas('afterglow-' + params.seed, 'png')">Download PNG</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Main Canvas Area -->
+        <div class="canvas-area">
+            <div id="canvas-container">
+                <div class="loading">Initializing generative art...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ═══════════════════════════════════════════════════════════════════════
+        // GENERATIVE ART PARAMETERS - CUSTOMIZE FOR YOUR ALGORITHM
+        // ═══════════════════════════════════════════════════════════════════════
+
+        let params = {
+            seed: 12345,
+            crowd: 4500,        // 流れをつくる粒子の数
+            litRatio: 0.5,      // 灯っている粒子の割合（%）
+            vantage: 0.35,      // 視点の高さ（地平線の位置と奥行きの圧縮）
+            divergence: 0.35,   // 灯った粒子が流れからずれる角度
+            resonance: 3,       // 共鳴の強さのべき指数（大きいほど大きな光が稀）
+            memory: 0.4,        // 通った道に残る温度と、次の世代が灯る確率
+            exposure: 0.9,      // 長時間露光の残り方
+            waveEvery: 8,       // 観測点から波が出る間隔（秒）
+            colorPalette: ['#ffb070', '#ff7a9c', '#7fd4ff', '#c4f27a', '#b79cff', '#ffe08a']
+        };
+
+        let defaultParams = {...params}; // Store defaults for reset
+
+        // ═══════════════════════════════════════════════════════════════════════
+        // P5.JS GENERATIVE ART ALGORITHM - REPLACE WITH YOUR VISION
+        // ═══════════════════════════════════════════════════════════════════════
+
+        const W = 1200, H = 1200;
+        const Z_NEAR = 1.0, Z_FAR = 26.0;      // 奥行きの範囲（観測点からの距離）
+        const HALL = 1.0;                       // 通路の半幅（世界座標）
+        const MEM_COLS = 48, MEM_ROWS = 64;     // 記憶の場（x × z）の解像度
+        const BG = [104, 106, 110];             // 灰色の朝
+
+        let particles = [];
+        let gates = [];
+        let film;            // 長時間露光のフィルム
+        let memory;          // 通った道に残る温度（Float32Array）
+        let memoryHue;       // 残った温度の色（パレット番号）
+        let horizonY, spread;
+        let wave = { z: -1, born: 0 };
+        let simTime = 0;
+        let litCount = 0;
+
+        function setup() {
+            let canvas = createCanvas(W, H);
+            canvas.parent('canvas-container');
+            pixelDensity(1);
+            film = createGraphics(W, H);
+            film.pixelDensity(1);
+            initializeSystem();
+            document.querySelector('.loading').style.display = 'none';
+        }
+
+        function initializeSystem() {
+            // Seed the randomness for reproducibility
+            randomSeed(params.seed);
+            noiseSeed(params.seed);
+
+            simTime = 0;
+            wave = { z: -1, born: 0 };
+            applyVantage();
+
+            // 流れが吸い込まれていく改札（奥の出口）。シードごとに数と位置が変わる
+            gates = [];
+            const n = floor(random(2, 5));
+            for (let i = 0; i < n; i++) gates.push(map(i + random(0.2, 0.8), 0, n, -0.8, 0.8));
+
+            memory = new Float32Array(MEM_COLS * MEM_ROWS);
+            memoryHue = new Uint8Array(MEM_COLS * MEM_ROWS);
+
+            particles = [];
+            for (let i = 0; i < params.crowd; i++) particles.push(new Particle(true));
+
+            film.background(BG[0], BG[1], BG[2]);
+            // はじめの露光を少し進めておく（最初の一枚から時間の厚みがあるように）
+            for (let i = 0; i < 90; i++) step(1 / 60, false);
+        }
+
+        function applyVantage() {
+            // 視点が高いほど地平線は上に、奥行きは浅く見える
+            horizonY = H * lerp(0.10, -0.02, params.vantage);
+            spread = lerp(1.0, 1.15, params.vantage);
+        }
+
+        // 世界座標 → 画面座標（観測点は画面下の中央、群れのわずかに上）
+        // 真上でも真横でもない、一段だけ高い視点：奥へいくほど少し詰まり、少し狭まる
+        function project(x, z) {
+            const t = constrain((z - Z_NEAR) / (Z_FAR - Z_NEAR), -0.2, 1.2);
+            const depthCurve = 1 - pow(max(t, 0), lerp(0.62, 0.9, params.vantage));
+            const narrow = lerp(1, lerp(0.38, 0.62, params.vantage), t);
+            const k = lerp(1, 0.32, constrain(t, 0, 1));
+            return {
+                x: W / 2 + x * W * 0.5 * spread * narrow,
+                y: horizonY + (H * 1.02 - horizonY) * depthCurve,
+                k
+            };
+        }
+
+        // 層流のベクトル場：奥へ向かう流れ＋改札へ寄っていく力＋ゆるやかな編み目
+        function flowAt(x, z, t) {
+            const depth = constrain((z - Z_NEAR) / (Z_FAR - Z_NEAR), 0, 1);
+            let gx = gates[0], best = 1e9;
+            for (const g of gates) { const d = abs(g - x); if (d < best) { best = d; gx = g; } }
+            const pull = (gx - x) * pow(depth, 1.6) * 0.9;
+            const braid = (noise(x * 2.2 + 11, z * 0.09, t * 0.05) - 0.5) * 0.55;
+            return pull + braid;
+        }
+
+        function memIndex(x, z) {
+            const c = floor(map(x, -HALL, HALL, 0, MEM_COLS));
+            const r = floor(map(z, Z_NEAR, Z_FAR, 0, MEM_ROWS));
+            if (c < 0 || c >= MEM_COLS || r < 0 || r >= MEM_ROWS) return -1;
+            return r * MEM_COLS + c;
+        }
+
+        function draw() {
+            step(min(deltaTime, 50) / 1000, true);
+            image(film, 0, 0);
+
+            // 光そのもの（フィルムの上に、足し算で）
+            blendMode(ADD);
+            noStroke();
+            for (const p of particles) if (p.lit) p.glow();
+            blendMode(BLEND);
+
+            drawWave();
+        }
+
+        function step(dt, live) {
+            simTime += dt;
+
+            // 露光：フィルムをゆっくり灰色へ戻す
+            const fade = map(params.exposure, 0.5, 0.99, 40, 6);
+            film.noStroke();
+            film.fill(BG[0], BG[1], BG[2], fade);
+            film.rect(0, 0, W, H);
+
+            // 波：観測点から一定の間隔で広がる
+            if (simTime - wave.born > params.waveEvery) wave = { z: Z_NEAR * 0.6, born: simTime };
+            const prevWave = wave.z;
+            if (wave.z > 0) wave.z += dt * 5.5;
+            if (wave.z > Z_FAR) wave.z = -1;
+
+            // 記憶の場は少しずつ冷える
+            const cool = pow(0.5, dt / lerp(2, 30, params.memory));
+            for (let i = 0; i < memory.length; i++) memory[i] *= cool;
+
+            litCount = 0;
+            for (const p of particles) if (p.lit) litCount++;
+            const target = params.crowd * params.litRatio / 100;
+
+            film.strokeCap(ROUND);
+            for (let i = 0; i < particles.length; i++) {
+                const p = particles[i];
+                // 波面が通り過ぎた瞬間に、ごく一部だけ共鳴する
+                if (!p.lit && prevWave > 0 && p.z > prevWave && p.z <= wave.z && litCount < target) {
+                    if (random() < (target - litCount) / max(1, target) * 0.08) { p.ignite(1); litCount++; }
+                }
+                p.update(dt);
+                p.expose();
+                if (p.gone()) {
+                    if (p.lit) litCount--;
+                    particles[i] = new Particle(false);
+                }
+            }
+        }
+
+        function drawWave() {
+            if (wave.z <= 0) return;
+            // ほとんど見えない波面。気づく人だけが気づく
+            const age = (simTime - wave.born);
+            const a = 14 * (1 - constrain(wave.z / Z_FAR, 0, 1)) * constrain(age * 2, 0, 1);
+            noFill();
+            stroke(235, 238, 245, a);
+            strokeWeight(1);
+            beginShape();
+            for (let x = -HALL * 1.4; x <= HALL * 1.4; x += 0.05) {
+                const zz = sqrt(max(0.01, wave.z * wave.z - x * x * 0.3));
+                const s = project(x, max(zz, Z_NEAR));
+                vertex(s.x, s.y);
+            }
+            endShape();
+        }
+
+        // ═══════════════════════════════════════════════════════════════════════
+        // PARTICLE SYSTEM - CUSTOMIZE FOR YOUR ALGORITHM
+        // ═══════════════════════════════════════════════════════════════════════
+
+        class Particle {
+            constructor(anywhere) {
+                // 朝の流れ：ほとんどは奥へ、少しだけ手前へ
+                this.dir = random() < 0.14 ? -1 : 1;
+                this.z = anywhere ? random(Z_NEAR, Z_FAR)
+                       : (this.dir > 0 ? Z_NEAR * random(0.55, 0.95) : Z_FAR * random(1.0, 1.05));
+                this.x = (random() < 0.6 ? random(-1, 1) : randomGaussian(0, 0.45)) * HALL * 1.15;
+                this.speed = random(1.05, 1.6) * (this.dir > 0 ? 1 : 0.9);
+                this.tone = random(-42, 38) + (this.dir > 0 ? -6 : 16);   // 灰色の濃淡
+                this.lit = null;
+                const s = project(this.x, this.z);
+                this.px = s.x; this.py = s.y;
+            }
+
+            ignite(generation) {
+                const i = floor(random(params.colorPalette.length));
+                const c = color(params.colorPalette[i]);
+                // 共鳴の強さはべき分布：ほとんど小さく、ごく稀に大きい
+                const power = (0.1 + 0.9 * pow(random(), params.resonance)) / generation;
+                this.lit = {
+                    hue: i,
+                    r: red(c), g: green(c), b: blue(c),
+                    power,
+                    born: simTime,
+                    // 流れからのずれ：左右どちらかへ、半歩だけ
+                    lean: (random() < 0.5 ? -1 : 1) * params.divergence * random(0.6, 1.0)
+                };
+            }
+
+            update(dt) {
+                const drift = flowAt(this.x, this.z, simTime);
+                let vx = drift;
+                if (this.lit) vx = drift * 0.4 + this.lit.lean * 0.55;   // 灯った粒子は斜めに歩く
+                this.x += vx * dt * this.speed * 0.25;
+                this.z += this.dir * this.speed * dt * (0.6 + 0.12 * this.z);
+
+                // 通った道に温度を残す／残った温度を受け取る
+                const mi = memIndex(this.x, this.z);
+                if (mi >= 0) {
+                    if (this.lit) {
+                        memory[mi] = min(1, memory[mi] + this.lit.power * dt * 3 * params.memory);
+                        memoryHue[mi] = this.lit.hue;
+                    } else if (memory[mi] > 0.35 && random() < memory[mi] * params.memory * dt * 0.02) {
+                        this.ignite(2);   // 次の世代：前より小さく、淡い光
+                        this.lit.hue = memoryHue[mi];
+                        const c = color(params.colorPalette[this.lit.hue]);
+                        this.lit.r = red(c); this.lit.g = green(c); this.lit.b = blue(c);
+                    }
+                }
+            }
+
+            expose() {
+                const s = project(this.x, this.z);
+                const w = max(0.35, 2.6 * s.k);
+                if (this.lit) {
+                    const a = this.fadeIn();
+                    film.blendMode(ADD);
+                    film.stroke(this.lit.r * 0.8, this.lit.g * 0.8, this.lit.b * 0.8, 150 * a);
+                    film.strokeWeight(w * (1.5 + this.lit.power * 4));
+                    film.line(this.px, this.py, s.x, s.y);
+                    film.blendMode(BLEND);
+                } else {
+                    // 灰色の筋。わずかに残った温度があれば、ほんの少しだけ色づく
+                    let g = BG[0] + this.tone;
+                    let r = g, b = g + 3;
+                    const mi = memIndex(this.x, this.z);
+                    if (mi >= 0 && memory[mi] > 0.05) {
+                        const c = color(params.colorPalette[memoryHue[mi]]);
+                        const m = memory[mi] * 0.18;
+                        r = lerp(r, red(c), m); g = lerp(g, green(c), m); b = lerp(b, blue(c), m);
+                    }
+                    film.stroke(r, g, b, 46);
+                    film.strokeWeight(w);
+                    film.line(this.px, this.py, s.x, s.y);
+                }
+                this.px = s.x; this.py = s.y;
+            }
+
+            fadeIn() { return this.lit ? constrain((simTime - this.lit.born) / 1.6, 0, 1) : 0; }
+
+            glow() {
+                const s = project(this.x, this.z);
+                const a = this.fadeIn() * (0.85 + 0.15 * sin(simTime * 1.7 + this.speed * 9));
+                const rad = max(4, (20 + this.lit.power * 120) * s.k);
+                const ctx = drawingContext;
+                const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, rad);
+                const { r, g: gg, b } = this.lit;
+                g.addColorStop(0, `rgba(${r|0},${gg|0},${b|0},${0.9 * a})`);
+                g.addColorStop(0.15, `rgba(${r|0},${gg|0},${b|0},${0.45 * a})`);
+                g.addColorStop(1, `rgba(${r|0},${gg|0},${b|0},0)`);
+                ctx.fillStyle = g;
+                ctx.beginPath(); ctx.arc(s.x, s.y, rad, 0, Math.PI * 2); ctx.fill();
+            }
+
+            gone() {
+                return (this.dir > 0 && this.z > Z_FAR) || (this.dir < 0 && this.z < Z_NEAR * 0.5)
+                    || abs(this.x) > HALL * 2.2;
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════════════
+        // UI CONTROL HANDLERS - CUSTOMIZE FOR YOUR PARAMETERS
+        // ═══════════════════════════════════════════════════════════════════════
+
+        const PARAM_IDS = ['crowd', 'litRatio', 'vantage', 'divergence', 'resonance', 'memory', 'exposure', 'waveEvery'];
+
+        function updateParam(paramName, value) {
+            params[paramName] = parseFloat(value);
+            document.getElementById(paramName + '-value').textContent = value;
+            if (paramName === 'crowd') {
+                // 人の数は、そのまま増減させる（やり直さない）
+                while (particles.length < params.crowd) particles.push(new Particle(true));
+                if (particles.length > params.crowd) particles.length = params.crowd;
+            }
+            if (paramName === 'vantage') { applyVantage(); film.background(BG[0], BG[1], BG[2]); }
+        }
+
+        function updateColor(colorId, value) {
+            // この作品は固定のパレットを使う
+        }
+
+        // ═══════════════════════════════════════════════════════════════════════
+        // SEED CONTROL FUNCTIONS - ALWAYS KEEP THESE
+        // ═══════════════════════════════════════════════════════════════════════
+
+        function updateSeedDisplay() {
+            document.getElementById('seed-input').value = params.seed;
+        }
+
+        function updateSeed() {
+            let input = document.getElementById('seed-input');
+            let newSeed = parseInt(input.value);
+            if (newSeed && newSeed > 0) {
+                params.seed = newSeed;
+                initializeSystem();
+            } else {
+                // Reset to current seed if invalid
+                updateSeedDisplay();
+            }
+        }
+
+        function previousSeed() {
+            params.seed = Math.max(1, params.seed - 1);
+            updateSeedDisplay();
+            initializeSystem();
+        }
+
+        function nextSeed() {
+            params.seed = params.seed + 1;
+            updateSeedDisplay();
+            initializeSystem();
+        }
+
+        function randomSeedAndUpdate() {
+            params.seed = Math.floor(Math.random() * 999999) + 1;
+            updateSeedDisplay();
+            initializeSystem();
+        }
+
+        function resetParameters() {
+            params = {...defaultParams};
+            for (const id of PARAM_IDS) {
+                document.getElementById(id).value = params[id];
+                document.getElementById(id + '-value').textContent = params[id];
+            }
+            applyVantage();
+            updateSeedDisplay();
+            initializeSystem();
+        }
+
+        // Initialize UI on load
+        window.addEventListener('load', function() {
+            updateSeedDisplay();
+        });
+    </script>
+</body>
+</html>
