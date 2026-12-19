@@ -9,15 +9,10 @@
 //
 //  操作
 //    クリック / r : 別の朝（シードを変える）
-//    スライダー  : 人の数 / 大きな光の出にくさ
 //    h     : 表示の切り替え
 //    s     : GIF 保存（5 秒）
 //    c     : 画像保存
 // ---------------------------------------------------------------
-
-// ---- 調整つまみ（スライダーで動かすもの） -----------------------
-let CROWD     = 4500; // 流れをつくる粒子の数
-let RESONANCE = 3;    // 共鳴の強さのべき指数（大きいほど大きな光が稀）
 
 // ---- シードごとに決まるもの -------------------------------------
 let seed = 12345;
@@ -26,13 +21,15 @@ let EXPOSURE;    // 長時間露光の残り方
 let WAVE_EVERY;  // 波の間隔（3 秒か 4 秒）
 
 // ---- 固定 -------------------------------------------------------
+const CROWD = 5000;    // 流れをつくる粒子の数
+const RESONANCE = 3;   // 光の大きさの散らばり方（ほとんど小さく、ときどき大きい）
 const MEMORY = 0.4;  // 通った道に残る温度（次の世代が灯る確率）
 const Z_NEAR = 1.0;
 const Z_FAR = 26.0;
 const HALL = 1.0;
 const MEM_COLS = 48;
 const MEM_ROWS = 64;
-const BG = [104, 106, 110]; // 灰色の朝
+const BG = [74, 76, 81]; // 灰色の朝
 const PALETTE = ['#ffb070', '#ff7a9c', '#7fd4ff', '#c4f27a', '#b79cff', '#ffe08a'];
 const RGB = PALETTE.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
 // ----------------------------------------------------------------
@@ -45,7 +42,6 @@ let wave = { z: -1, born: 0 };
 let simTime = 0;
 let litCount = 0;
 let showHud = true;
-let ui = {};
 
 // 動画（H.264）に変換するとき縦横が偶数でないと失敗するので、偶数に切り捨てる
 const even = (v) => floor(v / 2) * 2;
@@ -60,20 +56,7 @@ function setup() {
   createCanvas(w, h);
   pixelDensity(1);
 
-  ui.crowd = createSlider(1500, 8000, CROWD, 250);
-  ui.resonance = createSlider(1, 6, RESONANCE, 0.5);
-  ui.crowd.input(() => setCrowd(ui.crowd.value()));
-  ui.resonance.input(() => (RESONANCE = ui.resonance.value()));
-  placeUi();
-
   initializeSystem();
-}
-
-function placeUi() {
-  const x = (windowWidth - width) / 2 + 16;
-  const y = (windowHeight - height) / 2 + height - 56;
-  ui.crowd.position(x, y);
-  ui.resonance.position(x, y + 24);
 }
 
 function initializeSystem() {
@@ -105,10 +88,11 @@ function initializeSystem() {
   for (let i = 0; i < 90; i++) step(1 / 60);
 }
 
-function setCrowd(n) {
-  CROWD = n;
-  while (particles.length < CROWD) particles.push(new Particle(true));
-  if (particles.length > CROWD) particles.length = CROWD;
+// 奥へ行くほど、流れは霞の中へほどけていく（地平線でばっさり切れないように）
+function farFade(z) {
+  const t = constrain((z - Z_NEAR) / (Z_FAR - Z_NEAR), 0, 1);
+  const u = constrain((t - 0.45) / 0.55, 0, 1);
+  return 1 - u * u * (3 - 2 * u);
 }
 
 // 世界座標 → 画面座標（観測点は画面下の中央）
@@ -152,6 +136,7 @@ function memIndex(x, z) {
 function draw() {
   step(min(deltaTime, 50) / 1000);
   image(film, 0, 0);
+  drawHaze();
 
   blendMode(ADD);
   noStroke();
@@ -203,6 +188,19 @@ function step(dt) {
   }
 }
 
+// 地平線のあたりを、背景と同じ灰色の霞でぼかす
+function drawHaze() {
+  const top = height * 0.1;
+  const ctx = drawingContext;
+  const g = ctx.createLinearGradient(0, 0, 0, top + height * 0.34);
+  const c = `${BG[0]},${BG[1]},${BG[2]}`;
+  g.addColorStop(0, `rgba(${c},1)`);
+  g.addColorStop(top / (top + height * 0.34), `rgba(${c},0.92)`);
+  g.addColorStop(1, `rgba(${c},0)`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, width, top + height * 0.34);
+}
+
 function drawWave() {
   if (wave.z <= 0) return;
   // ほとんど見えない波面。気づく人だけが気づく
@@ -225,8 +223,6 @@ function drawHud() {
   fill(255, 170);
   textSize(11);
   textAlign(LEFT, BOTTOM);
-  text(`人の数 ${CROWD}`, 160, height - 38);
-  text(`大きな光の出にくさ ${RESONANCE}`, 160, height - 14);
   textAlign(RIGHT, BOTTOM);
   text(`seed ${seed}　クリックで別の朝`, width - 14, height - 14);
 }
@@ -290,7 +286,7 @@ class Particle {
     if (this.lit) {
       const a = this.fadeIn();
       film.blendMode(ADD);
-      film.stroke(this.lit.r * 0.8, this.lit.g * 0.8, this.lit.b * 0.8, 150 * a);
+      film.stroke(this.lit.r * 0.8, this.lit.g * 0.8, this.lit.b * 0.8, 150 * a * farFade(this.z));
       film.strokeWeight(w * (1.5 + this.lit.power * 4));
       film.line(this.px, this.py, s.x, s.y);
       film.blendMode(BLEND);
@@ -307,7 +303,7 @@ class Particle {
         g = lerp(g, cg, m);
         b = lerp(b, cb, m);
       }
-      film.stroke(r, g, b, 46);
+      film.stroke(r, g, b, 46 * farFade(this.z));
       film.strokeWeight(w);
       film.line(this.px, this.py, s.x, s.y);
     }
@@ -321,7 +317,7 @@ class Particle {
 
   glow() {
     const s = project(this.x, this.z);
-    const a = this.fadeIn() * (0.85 + 0.15 * sin(simTime * 1.7 + this.speed * 9));
+    const a = this.fadeIn() * farFade(this.z) * (0.85 + 0.15 * sin(simTime * 1.7 + this.speed * 9));
     const rad = max(4, (20 + this.lit.power * 120) * s.k * (width / 1200));
     const { r, g: gg, b } = this.lit;
     const ctx = drawingContext;
@@ -350,8 +346,6 @@ function newMorning() {
 }
 
 function mousePressed() {
-  // スライダーの上でのクリックは数えない
-  if (mouseY > height - 64 && mouseX < 160) return;
   if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
   newMorning();
 }
@@ -360,7 +354,6 @@ function keyPressed() {
   if (key === 'r') newMorning();
   if (key === 'h') {
     showHud = !showHud;
-    for (const s of [ui.crowd, ui.resonance]) showHud ? s.show() : s.hide();
   }
   if (key === 's') saveGif(`mySketch-${round(new Date().getTime() / 100000)}`, 5);
   if (key === 'c') saveCanvas(`mySketch-${round(new Date().getTime() / 100000)}`, 'jpg');
@@ -369,6 +362,5 @@ function keyPressed() {
 function windowResized() {
   const [w, h] = canvasSize();
   resizeCanvas(w, h);
-  placeUi();
   initializeSystem();
 }
