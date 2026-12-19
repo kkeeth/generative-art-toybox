@@ -1,12 +1,11 @@
 // ---------------------------------------------------------------
 //  giants of the deep
 //
-//  Whales glide together through the dark sea: a blue whale with its
-//  mottled blue-grey back, a slender fin whale with its pale right jaw,
-//  and a sperm whale with its great square head, followed by her calf.
-//  Faint light falls from a surface far above: it drifts across their
-//  backs as caustics and hangs in the water as shafts, while marine
-//  snow streams past.
+//  Low-poly whales glide together through a calm, glowing blue sea: a
+//  blue whale, a slender fin whale with its pale right jaw, and a sperm
+//  whale with its great square head, followed by her calf. Light falls
+//  from the surface far above as soft shafts and drifts over their
+//  faceted backs, while glowing specks stream past.
 //
 //  Drag horizontally to look at them from another side.
 // ---------------------------------------------------------------
@@ -35,28 +34,30 @@
 #define BODY_R  0.46
 #define SURFACE_Y 7.0
 #define NUM_WHALES 4
+#define RINGS 15.0     // rings along the body (fewer = chunkier facets)
+#define SIDES 8.0      // faces around the body
 
 #define BLUE  0
 #define FIN   1
 #define SPERM 2
 
-// palette (linear)
-const vec3 DEEP    = vec3(0.0004, 0.0012, 0.003);
-const vec3 MID     = vec3(0.001, 0.005, 0.011);
-const vec3 SHALLOW = vec3(0.020, 0.065, 0.095);
-const vec3 SUNCOL  = vec3(0.420, 0.780, 0.900);
+// palette (linear): calm, glowing aquarium blues
+const vec3 DEEP    = vec3(0.004, 0.022, 0.070);
+const vec3 MID     = vec3(0.012, 0.085, 0.200);
+const vec3 SHALLOW = vec3(0.080, 0.380, 0.560);
+const vec3 SUNCOL  = vec3(0.550, 0.900, 1.000);
+const vec3 GLOW    = vec3(0.300, 0.850, 1.000);  // soft rim light around the whales
 const vec3 SUN     = vec3(0.258, 0.927, 0.272);  // normalized, light from above
 
 // blue whale
-const vec3 BLUE_BACK   = vec3(0.180, 0.260, 0.360);
-const vec3 BLUE_MOTTLE = vec3(0.420, 0.500, 0.580);
-const vec3 BLUE_BELLY  = vec3(0.300, 0.350, 0.400);
+const vec3 BLUE_BACK   = vec3(0.180, 0.420, 0.800);
+const vec3 BLUE_BELLY  = vec3(0.600, 0.780, 0.920);
 // fin whale
-const vec3 FIN_BACK    = vec3(0.090, 0.110, 0.140);
-const vec3 FIN_BELLY   = vec3(0.560, 0.600, 0.620);
+const vec3 FIN_BACK    = vec3(0.140, 0.230, 0.420);
+const vec3 FIN_BELLY   = vec3(0.820, 0.900, 0.950);
 // sperm whale
-const vec3 SPERM_SKIN  = vec3(0.105, 0.098, 0.098);
-const vec3 SPERM_PALE  = vec3(0.420, 0.420, 0.420);
+const vec3 SPERM_SKIN  = vec3(0.250, 0.290, 0.420);
+const vec3 SPERM_PALE  = vec3(0.700, 0.760, 0.860);
 
 // the whales, filled in once per pixel
 vec3  wPos[NUM_WHALES];
@@ -89,15 +90,6 @@ float noise2(vec2 p) {
     return mix(mix(hash12(i), hash12(i + vec2(1, 0)), f.x),
                mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), f.x), f.y);
 }
-float noise3(vec3 p) {
-    vec3 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), f.x),
-                   mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), f.x), f.y),
-               mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), f.x),
-                   mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-}
-
 float smin(float a, float b, float k) {
     float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
     return mix(b, a, h) - k * h * (1.0 - h);
@@ -163,32 +155,48 @@ vec3 toLocal(vec3 p, int i) {
     return q / wScale[i];
 }
 
-float whale(vec3 q) {
-    bool sperm = gKind == SPERM;
-
-    // body: an ellipse (a rounded square for the sperm whale's head) swept along the spine
-    float s = HALF_L - q.x;
-    float u = s / BODY_L;
-    float uc = clamp(u, 0.0, 1.0);
-    float yc = spineY(uc);
-    vec2 r = radii(uc);
-    vec2 c = vec2(q.y - yc, q.z);
+// one ring of the body: spine height, half height above and below, half width
+vec4 ring(float u) {
+    vec2 r = radii(u);
     float top, bot;
-    if (sperm) {
-        // hump and a row of knuckles along the back
-        float knuckles = 0.05 * max(sin((uc - 0.70) * 90.0), 0.0) * step(0.70, uc) * step(uc, 0.88);
-        top = 1.0 + 0.20 * exp(-pow((uc - 0.62) / 0.035, 2.0)) + knuckles;
+    if (gKind == SPERM) {
+        top = 1.0 + 0.22 * exp(-pow((u - 0.62) / 0.06, 2.0));   // the hump
         bot = 1.0;
     } else {
-        float hd = 1.0 - smoothstep(0.15, 0.45, uc);
+        float hd = 1.0 - smoothstep(0.15, 0.45, u);
         top = 1.0 - 0.22 * hd;    // flat top of the head
         bot = 1.0 + 0.12 * hd;    // deep lower jaw
     }
-    r.x *= mix(bot, top, smoothstep(-0.5, 0.5, c.x / r.x));
-    vec2 e = abs(c / r);
-    float pn = sperm ? mix(3.2, 2.0, smoothstep(0.22, 0.40, uc)) : 2.0;
-    float k = pow(pow(e.x, pn) + pow(e.y, pn), 1.0 / pn);
-    float d = (k - 1.0) * min(r.x, r.y);
+    return vec4(spineY(u), r.x * top, r.x * bot, r.y);
+}
+
+// angle around the body (0 at the side, PI/2 on the back) and the polygon "radius"
+float polyAngle(vec2 c, vec4 R) {
+    vec2 e = c / vec2(c.x > 0.0 ? R.y : R.z, R.w);
+    return atan(e.x, e.y);
+}
+float polyTube(vec2 c, vec4 R) {
+    float ry = c.x > 0.0 ? R.y : R.z;
+    vec2 e = c / vec2(ry, R.w);
+    float sector = TAU / SIDES;
+    float a2 = mod(atan(e.x, e.y), sector) - 0.5 * sector;   // a flat face on the back and belly
+    float k = length(e) * cos(a2) / cos(0.5 * sector);
+    return (k - 1.0) * min(ry, R.w);
+}
+
+float whale(vec3 q) {
+    bool sperm = gKind == SPERM;
+
+    // body: a polygon tube. Its rings are spaced along the spine and joined by
+    // straight faces, which gives the faceted, low-poly look
+    float s = HALF_L - q.x;
+    float u = s / BODY_L;
+    float uc = clamp(u, 0.0, 1.0);
+    float fu = uc * RINGS;
+    float u0 = min(floor(fu), RINGS - 1.0) / RINGS;
+    vec4 R = mix(ring(u0), ring(u0 + 1.0 / RINGS), fu - u0 * RINGS);
+    vec2 c = vec2(q.y - R.x, q.z);
+    float d = polyTube(c, R);
     if (s < 0.0) d = length(vec3(s, c));
     if (u > 1.0) d = max(d, (u - 1.0) * BODY_L);
 
@@ -329,9 +337,9 @@ vec3 marineSnow(vec2 uv, float hitT) {
         vec2 o = vec2(hash12(id + 3.7), hash12(id + 9.1)) - 0.5;
         float d = length(f - o * 0.7) / 2.0;            // in world units
         float rad = 0.003 + 0.005 * hash12(id + 5.3);
-        float blur = 0.004 + 0.012 / D;
+        float blur = 0.006 + 0.03 / D;
         float a = 1.0 - smoothstep(rad, rad + blur, d);
-        col += a * (0.05 + 0.14 * h) * exp(-D * 0.15) * vec3(0.55, 0.75, 0.80);
+        col += a * (0.10 + 0.25 * h) * exp(-D * 0.12) * vec3(0.60, 0.90, 1.00);
     }
     return col;
 }
@@ -342,74 +350,56 @@ vec3 skin(vec3 p, vec3 n, vec3 rd, int i) {
     gPhase = wPhase[i];
     vec3 q = toLocal(p, i);
     float u = clamp((HALF_L - q.x) / BODY_L, 0.0, 1.0);
-    vec2 r = radii(u);
-    vec2 c = vec2(q.y - spineY(u), q.z);
-    float yn = c.x / r.x;                 // -1 belly ... +1 back
-    float zn = abs(c.y) / r.y;            // 0 midline ... 1 side
-    float m = noise3(q * vec3(2.2, 5.0, 5.0)) * 0.6 + noise3(q * vec3(6.0, 12.0, 12.0)) * 0.4;
+    vec4 R = ring(u);
+    vec2 c = vec2(q.y - R.x, q.z);
+    float yn = c.x / (c.x > 0.0 ? R.y : R.z);   // -1 belly ... +1 back
+    float side = step(0.0, q.z);                // 1 on the whale's right
+
+    // which facet we are on, for a gentle per-facet tint
+    float sector = TAU / SIDES;
+    vec2 facet = vec2(floor(u * RINGS), floor(mod(polyAngle(c, R), TAU) / sector));
+    float tint = hash12(facet + float(i) * 17.0 + side * 5.0) - 0.5;
+
     vec3 col;
     float ue, eyeY;
-
     if (gKind == SPERM) {
-        // dark wrinkled skin behind the head, a smoother head with pale scars
-        col = SPERM_SKIN * (0.85 + 0.3 * m);
-        // wrinkles run around the body, like a prune
-        float wr = abs(noise3(q * vec3(16.0, 2.5, 2.5)) - 0.5);
-        col *= 1.0 - 0.30 * (1.0 - smoothstep(0.02, 0.07, wr)) * smoothstep(0.30, 0.40, u);
-        float sc = abs(noise3(q * vec3(3.0, 14.0, 3.0) + 7.0) - 0.5);
-        col = mix(col, SPERM_PALE, (1.0 - smoothstep(0.0, 0.02, sc)) * (1.0 - smoothstep(0.25, 0.32, u)) * 0.6);
+        col = mix(SPERM_SKIN * 0.8, SPERM_SKIN * 1.2, smoothstep(0.35, 0.0, u));
         // the pale mouth along the lower jaw
         float jaw = smoothstep(-0.70, -0.95, yn) * (1.0 - smoothstep(0.28, 0.33, u));
-        col = mix(col, SPERM_PALE, jaw * 0.7);
+        col = mix(col, SPERM_PALE, jaw * 0.8);
         ue = 0.30;
         eyeY = -0.55;
+    } else if (gKind == FIN) {
+        // dark back, white belly, and the white lower jaw on the right side only
+        col = mix(FIN_BELLY, FIN_BACK, smoothstep(-0.45, -0.10, yn));
+        float rightJaw = side * (1.0 - smoothstep(0.20, 0.30, u)) * smoothstep(0.15, -0.25, yn);
+        col = mix(col, FIN_BELLY, rightJaw);
+        ue = 0.195;
+        eyeY = -0.30;
     } else {
-        float fin = gKind == FIN ? 1.0 : 0.0;
-        if (fin > 0.5) {
-            // dark back, white belly, and the white lower jaw on the right side only
-            col = mix(FIN_BELLY, FIN_BACK * (0.9 + 0.2 * m), smoothstep(-0.45, -0.15, yn));
-            float rightJaw = step(0.0, q.z) * (1.0 - smoothstep(0.20, 0.30, u)) * smoothstep(0.15, -0.25, yn);
-            col = mix(col, FIN_BELLY, rightJaw);
-            // a pale chevron behind the head on the right
-            float chev = step(0.0, q.z) * exp(-pow((u - 0.30 - 0.08 * yn) / 0.03, 2.0)) * smoothstep(0.0, 0.5, yn);
-            col = mix(col, FIN_BELLY * 0.6, chev * 0.5);
-        } else {
-            // mottled blue-grey back, paler grey belly
-            col = mix(BLUE_BACK, BLUE_MOTTLE, smoothstep(0.50, 0.78, m) * 0.85);
-            col = mix(col, BLUE_BELLY, smoothstep(0.1, -0.5, yn));
-        }
-
-        // throat grooves running along the underside of the front half
-        float ang = atan(yn, c.y / r.y);
-        float grooves = pow(abs(sin(ang * 34.0)), 5.0);
-        float gmask = smoothstep(-0.35, -0.65, yn) * smoothstep(0.02, 0.06, u) * smoothstep(0.52, 0.38, u);
-        col *= 1.0 - 0.45 * grooves * gmask;
-
-        // mouth line curving down toward the back of the head
-        float mouthY = -0.05 - 0.38 * smoothstep(0.0, 0.18, u);
-        float mouth = (1.0 - smoothstep(0.03, 0.08, abs(yn - mouthY))) * step(u, 0.185) * smoothstep(0.25, 0.5, zn);
-        col *= 1.0 - 0.7 * mouth;
+        col = mix(BLUE_BELLY, BLUE_BACK, smoothstep(-0.5, 0.1, yn));
         ue = 0.195;
         eyeY = -0.30;
     }
+    col *= 1.0 + 0.30 * tint;
 
     // small eye
-    vec2 re = radii(ue);
-    vec3 eye = vec3(HALF_L - ue * BODY_L, spineY(ue) + re.x * eyeY, re.y * 0.93);
+    vec4 re = ring(ue);
+    vec3 eye = vec3(HALF_L - ue * BODY_L, re.x + re.z * eyeY, re.w * 0.93);
     float de = length(vec3(q.x, q.y, abs(q.z)) - eye);
-    col = mix(col, vec3(0.01), 1.0 - smoothstep(0.035, 0.05, de));
+    col = mix(col, vec3(0.02, 0.03, 0.08), 1.0 - smoothstep(0.035, 0.05, de));
 
-    // light from far above, rippling through the water
-    float depth = exp(-max(SURFACE_Y - p.y, 0.0) * 0.13);
+    // flat light from above, soft caustics, and a glowing rim
+    float depth = exp(-max(SURFACE_Y - p.y, 0.0) * 0.08);
     float dif = clamp(dot(n, SUN) * 0.65 + 0.35, 0.0, 1.0);
     float ca = caustic(p.xz * 1.1 + vec2(gT * SWIM_SPEED * 1.1, 0.0), gT * 0.5) * CAUSTICS;
-    vec3 light = SUNCOL * dif * dif * (0.55 + 3.2 * ca * smoothstep(0.0, 0.8, n.y)) * depth;
-    vec3 amb = mix(vec3(0.002, 0.005, 0.009), vec3(0.03, 0.07, 0.10), n.y * 0.5 + 0.5);
-    float rim = pow(1.0 - max(dot(n, -rd), 0.0), 3.0) * smoothstep(-0.2, 0.6, n.y);
+    vec3 light = SUNCOL * (0.10 + 1.00 * dif + 1.2 * ca * smoothstep(0.2, 0.9, n.y)) * depth;
+    vec3 amb = mix(DEEP * 2.0, MID * 1.5, n.y * 0.5 + 0.5);
+    float rim = pow(1.0 - max(dot(n, -rd), 0.0), 2.5);
 
-    vec3 lit = col * (light + amb) + rim * SHALLOW * 0.25 * depth;
+    vec3 lit = col * (light * 0.60 + amb) + rim * GLOW * 0.20;
     // a glint in the eye
-    lit += vec3(0.5, 0.7, 0.8) * (1.0 - smoothstep(0.0, 0.012, de - 0.012)) * step(0.0, q.y - eye.y) * 0.3;
+    lit += vec3(0.8, 0.95, 1.0) * (1.0 - smoothstep(0.0, 0.012, de - 0.012)) * step(0.0, q.y - eye.y) * 0.4;
     return lit;
 }
 
@@ -480,18 +470,18 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         }
         n = normalize(n);
         vec3 s = skin(p, n, rd, int(id + 0.5));
-        col = mix(s, col, 1.0 - exp(-t * 0.055));
+        col = mix(s, col, 1.0 - exp(-t * 0.045));
     }
 
     // light columns hanging in the water, cut off by the whales
     float jit = hash12(fragCoord + fract(gT) * 37.0);
-    col += SUNCOL * 0.06 * LIGHT_SHAFTS * shafts(ro, rd, t, jit);
+    col += SUNCOL * 0.09 * LIGHT_SHAFTS * shafts(ro, rd, t, jit);
 
     col += marineSnow(uv, t) * SNOW;
 
     // grade
-    col *= 1.0 - 0.35 * dot(uv * 0.6, uv * 0.6);
-    col = 1.0 - exp(-col * 1.7);
+    col *= 1.0 - 0.45 * dot(uv * 0.6, uv * 0.6);
+    col = 1.0 - exp(-col * 1.5);
     col = pow(col, vec3(0.4545));
     col += (hash12(fragCoord + gT) - 0.5) / 255.0;
     fragColor = vec4(col, 1.0);
