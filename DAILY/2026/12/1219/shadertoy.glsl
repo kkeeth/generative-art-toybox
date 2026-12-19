@@ -11,10 +11,11 @@
 // ---------------------------------------------------------------
 
 // ---- Settings -------------------------------------------------
-#define STROKE_SECONDS  7.0   // one slow beat of the flukes (each whale varies a little)
+#define STROKE_SECONDS  6.0   // one beat of the flukes at cruising speed (each whale varies)
 #define FLUKE_AMP       0.34  // how far the tails swing up and down
-#define SWIM_SPEED      0.45  // how fast the marine snow streams past
-#define WANDER          1.0   // how much the whales drift ahead of / behind each other
+#define LOOP_SECONDS    75.0  // time for a whale to swim once around its loop
+#define SPEED_CHANGE    0.45  // how much they speed up and glide (0 = steady)
+#define DRIFT           0.12  // how fast the water itself drifts
 #define LIGHT_SHAFTS    1.0   // strength of the light columns (0 = none)
 #define CAUSTICS        1.0   // light ripples on the whales' backs (0 = none)
 #define SNOW            1.0   // marine snow amount (0 = none)
@@ -34,8 +35,8 @@
 #define BODY_R  0.46
 #define SURFACE_Y 7.0
 #define NUM_WHALES 4
-#define RINGS 15.0     // rings along the body (fewer = chunkier facets)
-#define SIDES 8.0      // faces around the body
+#define RINGS 26.0     // rings along the body (fewer = chunkier facets)
+#define SIDES 12.0     // faces around the body
 
 #define BLUE  0
 #define FIN   1
@@ -63,6 +64,8 @@ const vec3 SPERM_PALE  = vec3(0.700, 0.760, 0.860);
 vec3  wPos[NUM_WHALES];
 float wYaw[NUM_WHALES];
 float wPitch[NUM_WHALES];
+float wRoll[NUM_WHALES];
+float wAmp[NUM_WHALES];
 float wPhase[NUM_WHALES];
 float wScale[NUM_WHALES];
 int   wKind[NUM_WHALES];
@@ -70,6 +73,7 @@ int   wKind[NUM_WHALES];
 // the whale being evaluated
 float gT;
 float gPhase;
+float gAmp;
 int   gKind;
 
 mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
@@ -119,7 +123,7 @@ float sdCapsule(vec3 p, vec3 a, vec3 b, float r) {
 
 // height of the spine: the rear of the body swings up and down
 float spineY(float u) {
-    return FLUKE_AMP * pow(u, 2.6) * sin(gPhase - 3.0 * u) + 0.03 * sin(gPhase + 1.2);
+    return gAmp * pow(u, 2.6) * sin(gPhase - 3.0 * u) + 0.03 * sin(gPhase + 1.2);
 }
 
 // half height (x) and half width (y) of the body at u
@@ -152,6 +156,7 @@ vec3 toLocal(vec3 p, int i) {
     q.xz = rot(wYaw[i]) * q.xz;
     q = vec3(-q.x, q.y, -q.z);          // the whales face world -x
     q.xy = rot(wPitch[i]) * q.xy;
+    q.yz = rot(wRoll[i]) * q.yz;       // lean into the turns
     return q / wScale[i];
 }
 
@@ -274,6 +279,7 @@ vec2 map(vec3 p) {
         }
         gKind = wKind[i];
         gPhase = wPhase[i];
+        gAmp = wAmp[i];
         float d = whale(toLocal(p, i)) * wScale[i];
         if (d < res.x) res = vec2(d, float(i));
     }
@@ -313,7 +319,7 @@ float shafts(vec3 ro, vec3 rd, float tmax, float jitter) {
         float ts = (float(i) + jitter) / float(N) * len;
         vec3 p = ro + rd * ts;
         vec2 uv = p.xz - SUN.xz / SUN.y * p.y;
-        uv.x += gT * SWIM_SPEED * 0.3;
+        uv.x += gT * DRIFT * 0.3;
         float s = noise2(uv * 0.55 + vec2(0.0, gT * 0.04)) * 0.65 + noise2(uv * 1.3 - gT * 0.05) * 0.35;
         s = smoothstep(0.52, 0.85, s);
         acc += s * exp(-max(SURFACE_Y - p.y, 0.0) * 0.16);
@@ -328,7 +334,7 @@ vec3 marineSnow(vec2 uv, float hitT) {
         float fi = float(i);
         float D = 1.6 + fi * 2.8;                      // distance of this layer
         if (D > hitT) break;
-        vec2 g = uv * D * 0.62 + vec2(gT * SWIM_SPEED, gT * 0.03 + fi * 7.3);
+        vec2 g = uv * D * 0.62 + vec2(gT * DRIFT, gT * 0.03 + fi * 7.3);
         g += 0.08 * vec2(sin(gT * 0.3 + g.y), cos(gT * 0.25 + g.x));
         vec2 id = floor(g * 2.0);
         vec2 f = fract(g * 2.0) - 0.5;
@@ -348,6 +354,7 @@ vec3 marineSnow(vec2 uv, float hitT) {
 vec3 skin(vec3 p, vec3 n, vec3 rd, int i) {
     gKind = wKind[i];
     gPhase = wPhase[i];
+    gAmp = wAmp[i];
     vec3 q = toLocal(p, i);
     float u = clamp((HALF_L - q.x) / BODY_L, 0.0, 1.0);
     vec4 R = ring(u);
@@ -381,7 +388,7 @@ vec3 skin(vec3 p, vec3 n, vec3 rd, int i) {
         ue = 0.195;
         eyeY = -0.30;
     }
-    col *= 1.0 + 0.30 * tint;
+    col *= 1.0 + 0.16 * tint;
 
     // small eye
     vec4 re = ring(ue);
@@ -392,7 +399,7 @@ vec3 skin(vec3 p, vec3 n, vec3 rd, int i) {
     // flat light from above, soft caustics, and a glowing rim
     float depth = exp(-max(SURFACE_Y - p.y, 0.0) * 0.08);
     float dif = clamp(dot(n, SUN) * 0.65 + 0.35, 0.0, 1.0);
-    float ca = caustic(p.xz * 1.1 + vec2(gT * SWIM_SPEED * 1.1, 0.0), gT * 0.5) * CAUSTICS;
+    float ca = caustic(p.xz * 1.1 + vec2(gT * DRIFT * 1.1, 0.0), gT * 0.5) * CAUSTICS;
     vec3 light = SUNCOL * (0.10 + 1.00 * dif + 1.2 * ca * smoothstep(0.2, 0.9, n.y)) * depth;
     vec3 amb = mix(DEEP * 2.0, MID * 1.5, n.y * 0.5 + 0.5);
     float rim = pow(1.0 - max(dot(n, -rd), 0.0), 2.5);
@@ -404,34 +411,52 @@ vec3 skin(vec3 p, vec3 n, vec3 rd, int i) {
 }
 
 // ---- where everyone swims -------------------------------------
-void setWhale(int i, int kind, float scale, vec3 pos, float yaw, float stroke, float offset) {
+// Each whale swims round a wide oval loop that runs from near the camera to
+// far into the haze, rising and sinking as it goes. It speeds up and glides
+// along the way, beating its flukes faster when it speeds up.
+
+// where along its loop a whale is at time t (an angle)
+float loopAngle(float t, float period, float offset) {
+    float w = TAU / period;
+    return w * t + offset + SPEED_CHANGE * sin(w * 2.7 * t + offset * 3.1) / 2.7;
+}
+
+vec3 loopPos(vec3 cen, vec3 rad, float dir, float a) {
+    return cen + vec3(rad.x * cos(a), rad.y * sin(2.0 * a + cen.x), dir * rad.z * sin(a));
+}
+
+void setWhale(int i, int kind, float scale, vec3 cen, vec3 rad, float dir,
+              float period, float offset, float stroke) {
+    float a = loopAngle(gT, period, offset);
+    vec3 p = loopPos(cen, rad, dir, a);
+    vec3 v = loopPos(cen, rad, dir, a + 0.02) - p;          // heading
+    vec3 v2 = loopPos(cen, rad, dir, a + 0.06) - loopPos(cen, rad, dir, a + 0.04);
+    float speed = 1.0 + SPEED_CHANGE * cos(TAU / period * 2.7 * gT + offset * 3.1);
+
     wKind[i] = kind;
     wScale[i] = scale;
-    wPos[i] = pos;
-    wYaw[i] = yaw;
-    wPhase[i] = gT * TAU / (STROKE_SECONDS * stroke) + offset;
-    wPitch[i] = 0.05 * cos(gT * 0.11 + offset);
+    wPos[i] = p;
+    wYaw[i] = atan(-v.z, -v.x);
+    wPitch[i] = atan(v.y, length(v.xz));
+    // bank: how fast the heading is turning
+    float turn = v.x * v2.z - v.z * v2.x;
+    wRoll[i] = clamp(-turn / (dot(v.xz, v.xz) + 1e-4) * 2.5, -0.22, 0.22);
+    // the fluke beat follows the distance swum: faster when it speeds up
+    wPhase[i] = a * period / (STROKE_SECONDS * stroke);
+    wAmp[i] = FLUKE_AMP * (0.55 + 0.45 * clamp(speed, 0.0, 1.4));
 }
 
 void placeWhales() {
-    float t = gT;
-    float w = WANDER;
-    // the blue whale, in the middle
-    setWhale(0, BLUE, 1.0,
-             vec3(0.4 + 0.9 * w * sin(t * 0.050), 0.25 * sin(t * 0.11), 0.0),
-             -0.38 + 0.10 * sin(t * 0.07), 1.0, 0.0);
-    // a fin whale further off, higher up
-    setWhale(1, FIN, 0.92,
-             vec3(3.2 + 1.4 * w * sin(t * 0.041 + 2.0), 2.1 + 0.3 * sin(t * 0.09 + 1.0), -5.0),
-             -0.50 + 0.08 * sin(t * 0.06 + 3.0), 0.85, 2.1);
-    // a sperm whale below and nearer
-    vec3 mom = vec3(-1.0 + 1.0 * w * sin(t * 0.046 + 4.0), -1.9 + 0.2 * sin(t * 0.12 + 2.0), 2.0);
-    float momYaw = -0.20 + 0.08 * sin(t * 0.065 + 1.0);
-    setWhale(2, SPERM, 0.68, mom, momYaw, 0.8, 4.0);
-    // her calf, keeping close above and behind
-    setWhale(3, SPERM, 0.27,
-             mom + vec3(1.9 + 0.25 * sin(t * 0.21), 0.85 + 0.12 * sin(t * 0.17), -0.3),
-             momYaw - 0.08 + 0.10 * sin(t * 0.15), 0.45, 1.3);
+    float P = LOOP_SECONDS;
+    // the blue whale: the widest loop, through the middle
+    setWhale(0, BLUE, 1.0, vec3(0.5, 0.3, -4.5), vec3(7.0, 0.5, 5.2), 1.0, P, 0.0, 1.15);
+    // the fin whale: higher up, the other way round
+    setWhale(1, FIN, 0.92, vec3(-0.5, 2.3, -6.0), vec3(8.0, 0.8, 4.4), -1.0, P * 0.85, 2.2, 1.0);
+    // the sperm whale: down low
+    vec3 cen = vec3(0.0, -1.8, -3.5), rad = vec3(5.8, 0.4, 4.2);
+    setWhale(2, SPERM, 0.68, cen, rad, 1.0, P * 0.9, 3.6, 0.9);
+    // her calf follows close behind, a little above
+    setWhale(3, SPERM, 0.27, cen + vec3(0.0, 0.85, 0.0), rad + vec3(0.5, 0.0, 0.4), 1.0, P * 0.9, 3.6 - 0.26, 0.5);
 }
 
 // ---------------------------------------------------------------
@@ -442,8 +467,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
     // camera: a little above, far enough back to take in the whole group
     float orbit = iMouse.z > 0.0 ? (iMouse.x / iResolution.x - 0.5) * 2.4 : 0.0;
-    vec3 ta = vec3(0.5, 0.2, -0.6);
-    vec3 ro = ta + vec3(8.2 * sin(orbit + 0.10), 1.3, 8.2 * cos(orbit + 0.10));
+    vec3 ta = vec3(0.3, 0.3, -3.8);
+    vec3 ro = ta + vec3(10.2 * sin(orbit + 0.10), 1.4, 10.2 * cos(orbit + 0.10));
     vec3 fw = normalize(ta - ro);
     vec3 rt = normalize(cross(fw, vec3(0.0, 1.0, 0.0)));
     vec3 up = cross(rt, fw);
@@ -457,7 +482,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         vec2 h = map(ro + rd * tt);
         if (h.x < 0.001 * tt) { t = tt; id = h.y; break; }
         tt += h.x * 0.7;
-        if (tt > 40.0) break;
+        if (tt > 45.0) break;
     }
 
     vec3 col = water(rd);
