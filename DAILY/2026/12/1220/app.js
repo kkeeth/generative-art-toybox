@@ -3,6 +3,7 @@
 //  暗闇の真ん中に、光の点がひとつだけある。
 //  そこから粒子がこぼれ出し、渦を巻くベクトル場に捕まって、
 //  まわりを回りながら光を溜めていく。
+//  白かった光は、時間が経つにつれて 1〜2 色に染まっていく。
 //  やがて場の引く力がゆるみ、渦は外へほどけ、光は糸になって散っていく。
 //  暗闇に戻ったら、また別の点から生まれる。
 //
@@ -16,20 +17,21 @@
 // ---- 固定 -------------------------------------------------------
 const MAX_PARTICLES = 4200; // 同時にいられる粒子の数
 const TRAIL_FADE = 16;      // 軌跡が闇に戻る速さ（小さいほど長く残る）
-const ACCENT_RATIO = 0.01;  // 色を持つ粒子の割合（残りは白い光）
-const ACCENTS = [
-  [255, 120, 110], // 紅
-  [255, 186, 120], // 橙
-  [130, 200, 255], // 空
-  [190, 150, 255], // 菫
-  [170, 240, 150], // 若葉
+const WHITE = [255, 250, 244];
+const HUES = [
+  [255, 70, 60],   // 紅
+  [255, 150, 30],  // 橙
+  [40, 150, 255],  // 空
+  [140, 80, 255],  // 菫
+  [70, 230, 110],  // 若葉
+  [255, 60, 160],  // 桃
 ];
 // ----------------------------------------------------------------
 
 let seed = 12345;
 let cycleSec;   // 生まれてからほどけるまでの秒数（シードごとに決まる）
 let swirlDir;   // 渦の向き
-let accent;     // この誕生の差し色
+let hues;       // この誕生で光が染まっていく色（1〜2 色）
 let noiseOff;   // サイクルごとに場の模様を変える
 let cycle = 0;
 
@@ -52,7 +54,7 @@ function begin() {
   noiseSeed(seed);
   cycleSec = random(20, 26);
   swirlDir = random() < 0.5 ? -1 : 1;
-  accent = random(ACCENTS);
+  hues = pickHues();
   noiseOff = random(1000);
   cycle = 0;
   simTime = 0;
@@ -61,6 +63,14 @@ function begin() {
   trail = createGraphics(width, height);
   trail.pixelDensity(1);
   trail.background(0);
+}
+
+// 1 色か 2 色を選ぶ
+function pickHues() {
+  const a = floor(random(HUES.length));
+  if (random() < 0.5) return [HUES[a]];
+  const b = (a + 1 + floor(random(HUES.length - 1))) % HUES.length;
+  return [HUES[a], HUES[b]];
 }
 
 // なめらかな 0→1
@@ -82,7 +92,7 @@ function draw() {
     cycle++;
     noiseOff = random(1000);
     swirlDir = random() < 0.5 ? -1 : 1;
-    accent = random(ACCENTS);
+    hues = pickHues();
     particles = [];
   }
   const p = phase();
@@ -173,7 +183,9 @@ class Mote {
     this.orbit = pow(random(), 0.9) * 1.25 + 0.01;
     this.speed = random(0.6, 1.25);
     this.age = 0;
-    this.col = random() < ACCENT_RATIO ? accent : [255, 250, 244];
+    // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
+    this.hue = hues[hues.length === 2 && sin(a * 2 + noiseOff) > 0 ? 1 : 0];
+    this.tintDelay = random(0, 0.12); // 染まり始めを少しずつずらす
     this.bright = random(0.5, 1);
     this.dead = false;
   }
@@ -196,9 +208,13 @@ class Mote {
     const end = 1 - ease(0.85, 0.99, p);
     const a = 32 * this.bright * born * far * end;
     if (a < 0.5) return;
-    const [cr, cg, cb] = this.col;
+    // 時間が経つほど、白から 1〜2 色へ染まっていく
+    const t = ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
+    const cr = lerp(WHITE[0], this.hue[0], t);
+    const cg = lerp(WHITE[1], this.hue[1], t);
+    const cb = lerp(WHITE[2], this.hue[2], t);
     g.stroke(cr, cg, cb, a);
-    g.strokeWeight(this.col[0] === 255 && this.col[1] === 250 ? 1 : 1.6);
+    g.strokeWeight(1 + 0.4 * t);
     g.line(this.px, this.py, this.x, this.y);
   }
 }
