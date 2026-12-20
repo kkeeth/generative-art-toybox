@@ -133,9 +133,22 @@ function makeRivers() {
   for (let i = 0; i < k; i++) {
     const a = spin + (TWO_PI * i) / k;
     const side = p5.Vector.add(p5.Vector.mult(u, cos(a)), p5.Vector.mult(w, sin(a)));
+    const ax = p5.Vector.add(p5.Vector.mult(axis, cos(tilt)), side.mult(sin(tilt))).normalize();
+    const ru = p5.Vector.cross(ax, abs(ax.y) < 0.9 ? createVector(0, 1, 0) : createVector(1, 0, 0)).normalize();
+    const rw = p5.Vector.cross(ax, ru).normalize();
+    const radius = random(0.45, 1.05);
     list.push({
-      axis: p5.Vector.add(p5.Vector.mult(axis, cos(tilt)), side.mult(sin(tilt))).normalize(),
-      radius: random(0.45, 1.05),   // 川が流れる高さ（球の半径に対する割合）
+      axis: ax,
+      ru, rw,                           // 川の面の向き
+      radius,                           // 川が流れる高さ（球の半径に対する割合）
+      // 川の源：粒子はここから流れ込む。源は川の流れと同じ向きにゆっくり進むので、
+      // 粒子は輪いっぱいに広がらず、頭と尾を持つひと続きの流れになる
+      phase: random(TWO_PI),
+      omega: (0.5 / radius) * random(0.8, 1.0),
+      flow: random(0.45, 0.75),        // 流れの頭が進む速さ（rad/秒）
+      // 蛇行：川の面が、流れに沿ってゆるやかに波打つ
+      wamp: random(0.1, 0.24),
+      wph: random(TWO_PI),
     });
   }
   return list;
@@ -229,7 +242,7 @@ function drawSpark(p, S) {
 }
 
 // ベクトル場（3 次元）：中心へ引く力＋渦＋ゆらぎ＋外へほどく力
-function field(x, y, z, p, S, orbit, ax) {
+function field(x, y, z, p, S, orbit, ax, rv) {
   const r = max(1, sqrt(x * x + y * y + z * z));
   const ux = x / r, uy = y / r, uz = z / r;
   // 渦：粒子ごとの軸 × 中心からの向き（軸がばらけるほど、光は円盤ではなく球に近づく）
@@ -247,8 +260,11 @@ function field(x, y, z, p, S, orbit, ax) {
 
   const spring = ((target - r) / S) * 9 * hold;
   // 川の帯へ引き寄せる力：自分の軸に垂直な面から離れると、面へ戻される（川の幅を細く保つ）
+  // 川の面は流れに沿って波打つ（蛇行）
+  const along = atan2(x * rv.rw.x + y * rv.rw.y + z * rv.rw.z, x * rv.ru.x + y * rv.ru.y + z * rv.ru.z);
+  const off = (core * rv.wamp * sin(2 * along + rv.wph + simTime * 0.15)) / S;
   const d = (x * ax.x + y * ax.y + z * ax.z) / S;
-  const band = -d * 3.2 * hold;
+  const band = -(d - off) * 3.2 * hold;
   const swirl = (0.35 + 0.65 * sqrt(core / (r + core * 0.25))) * (0.55 + 0.45 * hold);
   // ゆらぎ：3 次元の向きを noise から決める。ほどけるにつれて強くなる
   // 模様の大きさは変えない（大きなうねりのまま、近くの粒子をまとめて流す）
@@ -280,8 +296,13 @@ function field(x, y, z, p, S, orbit, ax) {
 
 class Mote {
   constructor(p, S) {
-    // 中心のごく近く、あらゆる向きから生まれる
-    const d = p5.Vector.random3D();
+    // どれか 1 本の川に属し、その川の源の向きへ生まれる
+    this.river = random(rivers);
+    const rv = this.river;
+    const phi = rv.phase + rv.omega * simTime + randomGaussian(0, 0.16);
+    const d = p5.Vector.add(p5.Vector.mult(rv.ru, cos(phi)), p5.Vector.mult(rv.rw, sin(phi)))
+      .add(p5.Vector.mult(rv.axis, random(-0.06, 0.06)))
+      .normalize();
     const r0 = abs(randomGaussian(0, S * 0.004));
     this.x = d.x * r0;
     this.y = d.y * r0;
@@ -289,18 +310,13 @@ class Mote {
     const s = project(this.x, this.y, this.z);
     this.px = s.x;
     this.py = s.y;
-    // 内側に寄りすぎないように（中心が白く飛ばないように）、軌道は外寄りに散らす
-    // 4 分の 1 ほどは内側を回る（重なって光が強くなる芯をつくる）。残りは外寄り
-    // どれか 1 本の川に属する。川の高さのまわりに、わずかな幅を持たせる
-    this.river = random(rivers);
+    // 川の高さのまわりに、わずかな幅を持たせる
     this.orbit = this.river.radius * random(0.86, 1.14);
     this.speed = random(0.6, 1.25);
     this.age = 0;
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
     this.hue = hues[hues.length === 2 && d.x * axis.z - d.z * axis.x > 0 ? 1 : 0];
-    // 自分の渦の軸：全体の軸から大きくずらす（球のまわりをいろいろな向きで回る）
-    // どれか 1 本の輪に属する。ほんのわずかだけ揺らして、輪に厚みを持たせる
-    // 内側の粒子は軸を少し大きめに揺らす（芯が十字の形に固まらず、やわらかく重なるように）
+    // 川の軸をほんのわずかだけ揺らして、川に厚みを持たせる
     this.axis = p5.Vector.add(this.river.axis, p5.Vector.random3D().mult(0.08)).normalize();
     // 3 割ほどは白に近いまま残す（すべてが赤紫に染まって暗くならないように）
     this.tintMax = random() < 0.3 ? 0.25 : 0.75;
@@ -310,7 +326,7 @@ class Mote {
   }
 
   step(dt, p, S) {
-    const v = field(this.x, this.y, this.z, p, S, this.orbit, this.axis);
+    const v = field(this.x, this.y, this.z, p, S, this.orbit, this.axis, this.river);
     // 粒子ごとにばらばらの方角へは散らさない。場の流れにだけ乗る
     this.x += v.x * dt * this.speed;
     this.y += v.y * dt * this.speed;
@@ -332,7 +348,18 @@ class Mote {
     const centerDim = 0.6 + 0.4 * ease(0, core * 0.9, r);
     // 色に染まるほど暗く見えるので、そのぶん明るさを足して釣り合わせる
     const t = this.tintMax * ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
-    const a = 58 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t);
+    // 川の流れ：川ごとに「流れの頭」が進み、頭とその後ろに伸びる尾だけが明るく光る。
+    // 輪の残りは暗く沈むので、円盤ではなく、頭と尾を持つ川に見える（ほどけるときは全体が光る）
+    const rv = this.river;
+    const along = atan2(this.x * rv.rw.x + this.y * rv.rw.y + this.z * rv.rw.z,
+                        this.x * rv.ru.x + this.y * rv.ru.y + this.z * rv.ru.z);
+    let diff = (along - (rv.phase + rv.flow * simTime)) % TWO_PI;
+    if (diff > PI) diff -= TWO_PI;
+    if (diff < -PI) diff += TWO_PI;
+    const reach = diff < 0 ? 1.5 : 0.35; // 頭の前は短く、後ろの尾は長く
+    const current = exp(-sq(diff / reach));
+    const riverLight = lerp(0.12 + 0.88 * current, 1, ease(0.55, 0.8, p));
+    const a = 72 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t) * riverLight;
     if (a >= 0.5) {
       g.stroke(lerp(WHITE[0], this.hue[0], t), lerp(WHITE[1], this.hue[1], t), lerp(WHITE[2], this.hue[2], t), a);
       g.strokeWeight((1 + 0.4 * t) * constrain(s.f, 0.6, 1.6));
