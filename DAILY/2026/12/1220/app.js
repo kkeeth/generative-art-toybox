@@ -228,7 +228,6 @@ function drawSpark(p, S) {
 function field(x, y, z, p, S, orbit, ax) {
   const r = max(1, sqrt(x * x + y * y + z * z));
   const ux = x / r, uy = y / r, uz = z / r;
-  // 渦：軸 × 中心からの向き
   // 渦：粒子ごとの軸 × 中心からの向き（軸がばらけるほど、光は円盤ではなく球に近づく）
   let tx = ax.y * uz - ax.z * uy;
   let ty = ax.z * ux - ax.x * uz;
@@ -245,19 +244,24 @@ function field(x, y, z, p, S, orbit, ax) {
   const spring = ((target - r) / S) * 9 * hold;
   const swirl = (0.35 + 0.65 * sqrt(core / (r + core * 0.25))) * (0.55 + 0.45 * hold);
   // ゆらぎ：3 次元の向きを noise から決める。ほどけるにつれて強くなる
-  // ほどけるころは模様を細かくして、霧のように散らす
-  const ns = 0.004 + 0.007 * release;
+  // 模様の大きさは変えない（大きなうねりのまま、近くの粒子をまとめて流す）
+  const ns = 0.004;
   const n1 = noise(x * ns + noiseOff, y * ns, z * ns + simTime * 0.08 + cycle);
   const n2 = noise(x * ns + noiseOff + 50, y * ns + 50, z * ns + simTime * 0.08 + cycle);
   const n3 = noise(x * ns + noiseOff + 100, y * ns + 100, z * ns + simTime * 0.08 + cycle);
-  // 平均がゼロになるゆらぎ（光のかたまりが一方向へ流されないように）
-  const gx = (n1 - 0.5) * 2.6;
-  const gy = (n2 - 0.5) * 2.6;
-  const gz = (n3 - 0.5) * 2.6;
+  // 溜まっているあいだは平均ゼロのゆらぎ（光のかたまりが中心からずれないように）
+  // ほどけるときは、最初の 2D 版と同じ「向きの揃った流れ」に移っていく
+  // （noise から角度を決めるので、近くの粒子は同じ向きに押し流され、糸の束になる）
+  const th = n1 * TWO_PI * 2.2;
+  const ph = n2 * PI * 1.6;
+  const gx = lerp((n1 - 0.5) * 2.6, sin(ph) * cos(th), release);
+  const gy = lerp((n2 - 0.5) * 2.6, cos(ph), release);
+  const gz = lerp((n3 - 0.5) * 2.6, sin(ph) * sin(th), release);
   // 中心のすぐそばではゆらぎを弱める（生まれたての粒子が同じ向きに噴き出さないように）
-  const turb = (0.12 + 0.75 * release) * ease(0, core * 0.8, r);
-  // ほどける力：外へ広がる力は、距離とともに強くなる
-  const out = release * (0.3 + 1.8 * (r / S));
+  const turb = (0.12 + 1.0 * release) * ease(0, core * 0.8, r);
+  // ほどける力（最初の 2D 版と同じ強さ）
+  // 3D は奥行きのぶん放射状に見えやすいので、外へ押す力は 2D の 6 割にし、そのぶん流れに任せる
+  const out = release * (0.25 + 1.4 * (r / S)) * 0.6;
 
   const k = S * 0.12;
   return {
@@ -292,17 +296,15 @@ class Mote {
     this.axis = p5.Vector.add(random(axes), p5.Vector.random3D().mult(this.inner ? 0.35 : 0.06)).normalize();
     this.tintDelay = random(0, 0.12);
     this.bright = random(0.5, 1);
-    // ほどけるときにそれぞれが向かう方角（四方八方）
-    this.scatter = p5.Vector.random3D();
     this.dead = false;
   }
 
   step(dt, p, S) {
     const v = field(this.x, this.y, this.z, p, S, this.orbit, this.axis);
-    const rel = ease(0.55, 0.85, p) * S * 0.09;
-    this.x += (v.x + this.scatter.x * rel) * dt * this.speed;
-    this.y += (v.y + this.scatter.y * rel) * dt * this.speed;
-    this.z += (v.z + this.scatter.z * rel) * dt * this.speed;
+    // 粒子ごとにばらばらの方角へは散らさない。場の流れにだけ乗る
+    this.x += v.x * dt * this.speed;
+    this.y += v.y * dt * this.speed;
+    this.z += v.z * dt * this.speed;
     this.age += dt;
     const r = sqrt(this.x * this.x + this.y * this.y + this.z * this.z);
     if (r > S * 1.15 || (p > 0.985 && random() < 0.2)) this.dead = true;
