@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------
 
 // ---- 固定 -------------------------------------------------------
-const MAX_PARTICLES = 4200; // 同時にいられる粒子の数
+const MAX_PARTICLES = 5600; // 同時にいられる粒子の数
 const TRAIL_FADE = 10;      // 軌跡が闇に戻る速さ（小さいほど長く残る）
 const WHITE = [255, 250, 244];
 const HUES = [
@@ -31,7 +31,7 @@ const HUES = [
 let seed = 12345;
 let cycleSec;   // 生まれてからほどけるまでの秒数（シードごとに決まる）
 let axis;       // 渦の軸（3 次元、誕生ごとに傾きが変わる）
-let axes = [];  // 球をつくる輪の軸（数本。同じ軸の粒子は揃って回る）
+let rivers = []; // 球をつくる光の川（それぞれ軸と半径を持ち、同じ川の粒子は束になって流れる）
 let hues;       // この誕生で光が染まっていく色（1〜2 色）
 let noiseOff;   // サイクルごとに場の模様を変える
 let cycle = 0;
@@ -56,7 +56,7 @@ function begin() {
   noiseSeed(seed);
   cycleSec = random(48, 64);
   axis = randomAxis();
-  axes = ringAxes();
+  rivers = makeRivers();
   hues = pickHues();
   noiseOff = random(1000);
   cycle = 0;
@@ -120,9 +120,10 @@ function project(x, y, z) {
   return { x: width / 2 + x1 * f, y: height / 2 + y2 * f, f, ok };
 }
 
-// 球をつくる輪の軸：全体の軸のまわりに、等しい間隔で少しずつ傾けた数本
-function ringAxes() {
-  const k = floor(random(5, 8));
+// 光の川：全体の軸のまわりに、等しい間隔で傾けた軸を持つ数本の帯。
+// 半径を少しずつ変えて、何本もの川が重なり合って球をつくる
+function makeRivers() {
+  const k = floor(random(9, 13));
   const tilt = random(0.55, 0.95);           // 全体の軸からの傾き
   const ref = abs(axis.y) < 0.9 ? createVector(0, 1, 0) : createVector(1, 0, 0);
   const u = p5.Vector.cross(axis, ref).normalize();
@@ -132,7 +133,10 @@ function ringAxes() {
   for (let i = 0; i < k; i++) {
     const a = spin + (TWO_PI * i) / k;
     const side = p5.Vector.add(p5.Vector.mult(u, cos(a)), p5.Vector.mult(w, sin(a)));
-    list.push(p5.Vector.add(p5.Vector.mult(axis, cos(tilt)), side.mult(sin(tilt))).normalize());
+    list.push({
+      axis: p5.Vector.add(p5.Vector.mult(axis, cos(tilt)), side.mult(sin(tilt))).normalize(),
+      radius: random(0.45, 1.05),   // 川が流れる高さ（球の半径に対する割合）
+    });
   }
   return list;
 }
@@ -164,7 +168,7 @@ function draw() {
     cycle++;
     noiseOff = random(1000);
     axis = randomAxis();
-    axes = ringAxes();
+    rivers = makeRivers();
     hues = pickHues();
     particles = [];
   }
@@ -184,7 +188,7 @@ function draw() {
 
   // 生まれる量：はじめは点だけ、やがて溢れ、ほどけるころには止まる
   const emit = ease(0.04, 0.45, p) * (1 - ease(0.55, 0.72, p));
-  const n = floor(emit * 70);
+  const n = floor(emit * 95);
   for (let i = 0; i < n && particles.length < MAX_PARTICLES; i++) particles.push(new Mote(p, S));
 
   trail.blendMode(ADD);
@@ -236,12 +240,15 @@ function field(x, y, z, p, S, orbit, ax) {
   const tl = sqrt(tx * tx + ty * ty + tz * tz);
   if (tl > 0.08) { tx /= tl; ty /= tl; tz /= tl; }
 
-  const core = S * (0.03 + 0.23 * ease(0.05, 0.55, p)); // 光が溜まる半径は育っていく
+  const core = S * (0.03 + 0.2 * ease(0.05, 0.55, p)); // 光が溜まる半径は育っていく
   const target = core * orbit;
   const hold = 1 - ease(0.5, 0.75, p);                   // 引く力はやがてゆるむ
   const release = ease(0.55, 0.85, p);                   // 外へほどける力
 
   const spring = ((target - r) / S) * 9 * hold;
+  // 川の帯へ引き寄せる力：自分の軸に垂直な面から離れると、面へ戻される（川の幅を細く保つ）
+  const d = (x * ax.x + y * ax.y + z * ax.z) / S;
+  const band = -d * 3.2 * hold;
   const swirl = (0.35 + 0.65 * sqrt(core / (r + core * 0.25))) * (0.55 + 0.45 * hold);
   // ゆらぎ：3 次元の向きを noise から決める。ほどけるにつれて強くなる
   // 模様の大きさは変えない（大きなうねりのまま、近くの粒子をまとめて流す）
@@ -265,9 +272,9 @@ function field(x, y, z, p, S, orbit, ax) {
 
   const k = S * 0.12;
   return {
-    x: (ux * (spring + out) + tx * swirl + gx * turb) * k,
-    y: (uy * (spring + out) + ty * swirl + gy * turb) * k,
-    z: (uz * (spring + out) + tz * swirl + gz * turb) * k,
+    x: (ux * (spring + out) + ax.x * band + tx * swirl + gx * turb) * k,
+    y: (uy * (spring + out) + ax.y * band + ty * swirl + gy * turb) * k,
+    z: (uz * (spring + out) + ax.z * band + tz * swirl + gz * turb) * k,
   };
 }
 
@@ -284,8 +291,9 @@ class Mote {
     this.py = s.y;
     // 内側に寄りすぎないように（中心が白く飛ばないように）、軌道は外寄りに散らす
     // 4 分の 1 ほどは内側を回る（重なって光が強くなる芯をつくる）。残りは外寄り
-    this.inner = random() < 0.18;
-    this.orbit = this.inner ? random(0.16, 0.45) : 0.4 + pow(random(), 0.6) * 0.9;
+    // どれか 1 本の川に属する。川の高さのまわりに、わずかな幅を持たせる
+    this.river = random(rivers);
+    this.orbit = this.river.radius * random(0.86, 1.14);
     this.speed = random(0.6, 1.25);
     this.age = 0;
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
@@ -293,7 +301,9 @@ class Mote {
     // 自分の渦の軸：全体の軸から大きくずらす（球のまわりをいろいろな向きで回る）
     // どれか 1 本の輪に属する。ほんのわずかだけ揺らして、輪に厚みを持たせる
     // 内側の粒子は軸を少し大きめに揺らす（芯が十字の形に固まらず、やわらかく重なるように）
-    this.axis = p5.Vector.add(random(axes), p5.Vector.random3D().mult(this.inner ? 0.35 : 0.06)).normalize();
+    this.axis = p5.Vector.add(this.river.axis, p5.Vector.random3D().mult(0.08)).normalize();
+    // 3 割ほどは白に近いまま残す（すべてが赤紫に染まって暗くならないように）
+    this.tintMax = random() < 0.3 ? 0.25 : 0.75;
     this.tintDelay = random(0, 0.12);
     this.bright = random(0.5, 1);
     this.dead = false;
@@ -318,11 +328,11 @@ class Mote {
     const end = 1 - ease(0.85, 0.99, p);
     const depth = constrain(pow(s.f, 1.2), 0.55, 1.25); // 手前ほど少し明るく、奥ほど少し暗く
     // 中心のそばは控えめに（はじめに真ん中が白く飛ばないように）
-    const core = S * (0.03 + 0.23 * ease(0.05, 0.55, p));
+    const core = S * (0.03 + 0.2 * ease(0.05, 0.55, p));
     const centerDim = 0.6 + 0.4 * ease(0, core * 0.9, r);
     // 色に染まるほど暗く見えるので、そのぶん明るさを足して釣り合わせる
-    const t = 0.85 * ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
-    const a = 46 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t);
+    const t = this.tintMax * ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
+    const a = 58 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t);
     if (a >= 0.5) {
       g.stroke(lerp(WHITE[0], this.hue[0], t), lerp(WHITE[1], this.hue[1], t), lerp(WHITE[2], this.hue[2], t), a);
       g.strokeWeight((1 + 0.4 * t) * constrain(s.f, 0.6, 1.6));
