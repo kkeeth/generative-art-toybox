@@ -119,6 +119,7 @@ vec3  sPos[4];
 float sAge[4];
 float sSize[4];
 float sSeed[4];
+int   nSpray;      // how many of them are live (packed at the front)
 
 // the whale being evaluated
 float gT;
@@ -261,9 +262,8 @@ float cloudSDF(vec3 p, float cov, bool lod) {
   // spray from the leaps: a column that shoots up and collapses, a crown that
   // spreads outward, and clumps flung out on falling arcs, all torn up by noise
   // and different every time
-  for (int j = ZERO; j < 4; j++) {
+  for (int j = ZERO; j < nSpray; j++) {
     float age = sAge[j];
-    if (age < 0.0 || age > 4.5) continue;
     float sz = sSize[j];
     vec3 q = p0 - vec3(sPos[j].x, SEA_Y - 0.25, sPos[j].z);
     if (length(q.xz) > sz * 4.5 || q.y > sz * 3.5) continue;   // too far to matter
@@ -1144,6 +1144,15 @@ void placeWhales() {
             period = P * 0.9; offset = 3.6; stroke = 0.9;
         }
         setWhale(i, kind, scale, cen, rad, dir, period, offset, stroke, jump, 1.1, sp);
+    }
+    // pack the live sprays at the front, so the clouds only look at those
+    nSpray = 0;
+    for (int j = 0; j < 4; j++) {
+        if (sAge[j] >= 0.0 && sAge[j] <= 4.5) {
+            sPos[nSpray] = sPos[j]; sAge[nSpray] = sAge[j];
+            sSize[nSpray] = sSize[j]; sSeed[nSpray] = sSeed[j];
+            nSpray++;
+        }
     }
 }
 
