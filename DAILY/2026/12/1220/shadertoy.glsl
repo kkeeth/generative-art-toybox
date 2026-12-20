@@ -3,9 +3,9 @@
 //
 //  The sea of clouds really is a sea: whales swim in it, their backs
 //  breaking the cloud tops like waves. A great blue whale, a rotund black
-//  right whale crusted with pale callosities, a humpback with her calf (now
-//  and then she bursts out of the clouds belly up, flippers spread, and falls
-//  back on her back in a plume of cloud spray), a pale sperm whale that dives
+//  right whale crusted with pale callosities with her calf at her side, a
+//  humpback (now and then she bursts out of the clouds belly up, flippers
+//  spread, and falls back on her back in a plume of cloud spray), a pale sperm whale that dives
 //  deep and comes back up, a mottled grey whale with a knuckled back, and a
 //  small, quick minke whale with white bands on its flippers.
 //
@@ -1094,16 +1094,16 @@ void placeWhales() {
         float scale = 1.15, dir = 1.0, period = P, offset = 0.0, stroke = 1.2, jump = 0.0;
         vec3 cen = vec3(0.5, 2.45, 0.0), rad = vec3(7.0, 0.40, 5.2);
         int sp = 0;
-        if (i == 1) {          // the right whale, broad back awash, the other way round
+        if (i == 1 || i == 3) {   // the right whale and her calf, side by side, broad backs awash
             kind = RIGHT; scale = 0.80; cen = vec3(-0.5, 2.5, -2.5); rad = vec3(8.0, 0.35, 4.4);
             dir = -1.0; period = P * 0.95; offset = 2.2; stroke = 0.8;
-        } else if (i == 2 || i == 3) {   // the humpback and her calf, side by side; they breach
-            kind = HUMP; cen = vec3(1.0, 2.5, 0.7); rad = vec3(6.2, 0.4, 4.6);
+            if (i == 3) {      // the calf keeps close, just outside and a little ahead
+                scale = 0.32; cen.y += 0.15; rad.xz += vec2(0.55, 0.5);
+                offset -= 0.10; stroke = 0.5;
+            }
+        } else if (i == 2) {   // the humpback, on her own; once a lap she breaches
+            kind = HUMP; scale = 0.72; cen = vec3(1.0, 2.5, 0.7); rad = vec3(6.2, 0.4, 4.6);
             dir = -1.0; period = P * 0.7; offset = 4.4; stroke = 1.0; jump = LEAP_HEIGHT;
-            if (i == 3) {
-                scale = 0.32; cen.y += 0.3; rad.xz += vec2(0.45, 0.4);
-                offset -= 0.12; stroke = 0.55; jump *= 0.6; sp = 2;
-            } else scale = 0.72;
         } else if (i == 4) {   // the minke whale: small and quick
             kind = MINKE; scale = 0.45; cen = vec3(2.0, 2.5, 1.5); rad = vec3(5.0, 0.35, 3.6);
             period = P * 0.65; offset = 5.2; stroke = 0.6;
@@ -1251,6 +1251,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                     continue;
                 }
                 float d = densityFromSDF(p, sdf, lod);
+                // the last step stops exactly at the whale, so no bands show on it
+                dt = min(dt, max(tExit - t, 0.002));
 
                 if (d > 0.002) {
                     if (tFirst < 0.0) tFirst = t;
