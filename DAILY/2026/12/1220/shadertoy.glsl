@@ -212,10 +212,12 @@ float smin(float a, float b, float k) {
 // One layer of puffs; returns the approximate distance to the cloud surface
 float puffLayer(vec3 p, float cell, float seed, float prob,
                 vec2 rxR, vec2 ryR, vec2 cyR, float k) {
-  vec2 id = floor(p.xz / cell);
+  // only the 2 x 2 nearest cells: the deck underneath hides any puff cut short,
+  // and it is less than half the work of 3 x 3
+  vec2 id = floor(p.xz / cell - 0.5);
   float d = 1e3;
-  for (int j = -1; j <= 1; j++) {
-    for (int i = -1; i <= 1; i++) {
+  for (int j = 0; j <= 1; j++) {
+    for (int i = 0; i <= 1; i++) {
       vec2 cid = id + vec2(float(i), float(j));
       vec4 h = hash42(cid + seed);
       // in thin areas, puffs shrink rather than vanish
@@ -328,13 +330,13 @@ float hg(float c, float g) {
 // Optical depth toward the light until leaving the cloud layer
 float lightMarch(vec3 p, float cov) {
   float od = 0.0;
-  float stepL = 0.16;
-  for (int i = ZERO; i < 4; i++) {
+  float stepL = 0.22;
+  for (int i = ZERO; i < 2; i++) {
     p += sunDir * stepL;
     if (p.y > CLOUD_TOP || p.y < CLOUD_BOT) break;
     float s = cloudSDF(p, cov, false);
     if (s < NOISE_AMP) od += densityFromSDF(p, s, false) * stepL;
-    stepL *= 2.0;
+    stepL *= 3.2;
   }
   return od;
 }
@@ -1203,12 +1205,26 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     float tW = 1e9;
     float id = -1.0;
     {
-        float tt = 0.5;
+        // only march where the ray passes through some whale's bounding sphere
+        float t0 = 1e9, t1 = -1.0;
+        for (int i = ZERO; i < NUM_WHALES; i++) {
+            vec3 oc = ro - wPos[i];
+            float r = 4.1 * wScale[i] + 0.4;
+            float b = dot(oc, rd), c = dot(oc, oc) - r * r;
+            float h = b * b - c;
+            if (h > 0.0) {
+                h = sqrt(h);
+                t0 = min(t0, -b - h);
+                t1 = max(t1, -b + h);
+            }
+        }
+        float tt = max(t0, 0.5);
+        float tEnd = min(t1, 45.0);
         for (int i = ZERO; i < 180; i++) {
+            if (tt > tEnd) break;
             vec2 h = map(ro + rd * tt);
             if (h.x < 0.001 * tt) { tW = tt; id = h.y; break; }
             tt += h.x * 0.7;
-            if (tt > 45.0) break;
             // deep in the cloud sea nothing can be seen any more
             if (ro.y + rd.y * tt < SEA_Y - 1.4) break;
         }
