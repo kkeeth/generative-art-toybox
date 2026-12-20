@@ -14,7 +14,7 @@
 
 // ---- Settings -------------------------------------------------
 #define STROKE_SECONDS  6.0   // one beat of the flukes at cruising speed (each whale varies)
-#define FLUKE_AMP       0.34  // how far the tails swing up and down
+#define FLUKE_AMP       0.52  // how far the tails swing up and down
 #define LOOP_SECONDS    75.0  // time for a whale to swim once around its loop
 #define SPEED_CHANGE    0.45  // how much they speed up and glide (0 = steady)
 #define DRIFT           0.12  // how fast the water itself drifts
@@ -301,12 +301,12 @@ float creature(vec3 q) {
     // the sperm whale, broad and level on the whale shark
     {
         float up = 0.25, len = 0.80, width = 0.10, taper = 0.75;
-        vec3 dir = vec3(-0.55, -0.50 + 0.10 * flap, 0.66);
+        vec3 dir = vec3(-0.55, -0.50 + 0.30 * flap, 0.66);
         if (k == FIN)    len = 0.70;
         if (k == AURORA) { len = 0.95; width = 0.13; }
         if (k == SPERM)  { up = 0.34; len = 0.45; width = 0.14; taper = 0.5; }
         if (k == HUMP)   { up = 0.26; len = 1.90; width = 0.16; taper = 0.6;
-                           dir = vec3(-0.35, -0.22 + 0.25 * sin(gPhase * 0.5 + 0.6), 0.90); }
+                           dir = vec3(-0.35, -0.22 + 0.45 * sin(gPhase * 0.5 + 0.6), 0.90); }
         if (k == SHARK)  { up = 0.30; len = 0.85; width = 0.17; taper = 0.7;
                            dir = vec3(-0.45, -0.28 + 0.05 * flap, 0.85); }
         d = smin(d, flipper(q, up, len, width, taper, dir), k == HUMP ? 0.10 : 0.08);
@@ -331,7 +331,7 @@ float creature(vec3 q) {
             if (k == SPERM) { sweep = 0.40; chord0 = 0.40; }
             if (k == HUMP) serr = 0.015;      // the ragged trailing edge
         }
-        float a = atan(slope) + 0.28 * cos(gPhase - 3.4);
+        float a = atan(slope) + 0.50 * cos(gPhase - 3.4);
         float ca = cos(a), sa = sin(a);
         float b2 = b * ca + yy * sa;
         float t2 = -b * sa + yy * ca;
@@ -447,10 +447,10 @@ vec3 marineSnow(vec2 uv, float hitT) {
         if (h < 0.55) continue;
         vec2 o = vec2(hash12(id + 3.7), hash12(id + 9.1)) - 0.5;
         float d = length(f - o * 0.7) / 2.0;            // in world units
-        float rad = 0.003 + 0.005 * hash12(id + 5.3);
-        float blur = 0.006 + 0.03 / D;
+        float rad = 0.0015 + 0.003 * hash12(id + 5.3);
+        float blur = 0.003 + 0.008 / D;
         float a = 1.0 - smoothstep(rad, rad + blur, d);
-        col += a * (0.10 + 0.25 * h) * exp(-D * 0.12) * vec3(0.60, 0.90, 1.00);
+        col += a * (0.15 + 0.35 * h) * exp(-D * 0.12) * vec3(0.60, 0.90, 1.00);
     }
     return col;
 }
