@@ -1,0 +1,1051 @@
+// ---------------------------------------------------------------
+//  whales above the clouds
+//
+//  High over a sea of clouds, whales swim through the open sky as if it
+//  were the ocean: a great blue whale, a slender fin whale, a humpback
+//  with her calf on long white flippers, a pale sperm whale that dives
+//  into the clouds and rises out again, a spotted whale shark skimming
+//  the cloud tops, and a colourful whale whose rainbow skin glows.
+//  The cloud sea drifts past beneath them and their shadows fall on it.
+//
+//  Drag horizontally to look at them from another side.
+// ---------------------------------------------------------------
+
+// ---- Settings -------------------------------------------------
+#define HOUR            17.3  // time of day (6 = sunrise, 12 = noon, 18 = sunset)
+#define DAY_CYCLE       0.0   // hours that pass per minute (0 = the time stays put)
+#define MARCH_STEPS     180   // raymarch steps through the clouds; lower to ~120 if slow
+#define STROKE_SECONDS  6.0   // one beat of the flukes at cruising speed (each whale varies)
+#define FLUKE_AMP       0.52  // how far the tails swing up and down
+#define LOOP_SECONDS    75.0  // time for a whale to swim once around its loop
+#define SPEED_CHANGE    0.45  // how much they speed up and glide (0 = steady)
+#define WHALE_SHADOWS   1.0   // shadows of the whales on the clouds (0 = none)
+const float uCoverage = 0.62; // cloud amount
+const float uSpeed    = 0.45; // how fast the cloud sea drifts past
+// ----------------------------------------------------------------
+
+// Loops start at ZERO (always 0, but unknown to the compiler) so they are not
+// unrolled, and the scene is evaluated from as few call sites as possible.
+#define ZERO min(iFrame, 0)
+
+#define PI  3.14159265
+#define TAU 6.28318531
+
+// Values that the p5.js cloud sea passed in from JavaScript; set by setupScene()
+#define uRes iResolution.xy
+float uTime;
+vec3  uSunDir;
+vec3  uSunDiscCol;
+vec3  uMoonDir;
+float uMoonVis;
+float uWarm;       // warmth of the horizon on the sun's side
+float uStars;
+float uExposure;
+vec3  sunDir;      // the light on the clouds and whales (the sun by day, the moon by night)
+vec3  sunCol;
+vec3  skyZenith;
+vec3  skyHorizon;
+
+#define CLOUD_BOT   0.0
+#define CLOUD_TOP   4.0
+#define OCEAN_Y   -14.0
+#define MAX_DIST  170.0
+#define EXTINCTION  3.2
+
+// every whale is modelled at the same size (local space: x forward, snout at
+// +HALF_L) and then scaled; the species changes the proportions
+#define BODY_L  6.0
+#define HALF_L  3.0
+#define BODY_R  0.46
+#define NUM_WHALES 7
+
+#define BLUE  0
+#define FIN   1
+#define SPERM 2
+#define HUMP  3
+#define SHARK 4
+#define AURORA 5
+
+// blue whale
+const vec3 BLUE_BACK   = vec3(0.120, 0.250, 0.480);
+const vec3 BLUE_BELLY  = vec3(0.520, 0.620, 0.720);
+// fin whale
+const vec3 FIN_BACK    = vec3(0.090, 0.130, 0.220);
+const vec3 FIN_BELLY   = vec3(0.780, 0.820, 0.860);
+// sperm whale
+const vec3 SPERM_SKIN  = vec3(0.600, 0.620, 0.660);  // light grey, almost white
+const vec3 SPERM_PALE  = vec3(0.860, 0.870, 0.890);
+// humpback whale
+const vec3 HUMP_BACK   = vec3(0.050, 0.060, 0.090);
+const vec3 HUMP_BELLY  = vec3(0.780, 0.800, 0.830);
+// whale shark
+const vec3 SHARK_BACK  = vec3(0.080, 0.150, 0.260);
+const vec3 SHARK_BELLY = vec3(0.800, 0.820, 0.850);
+const vec3 SHARK_SPOT  = vec3(0.780, 0.820, 0.860);
+
+// the whales, filled in once per pixel
+vec3  wPos[NUM_WHALES];
+vec3  wDir[NUM_WHALES];
+float wYaw[NUM_WHALES];
+float wPitch[NUM_WHALES];
+float wRoll[NUM_WHALES];
+float wAmp[NUM_WHALES];
+float wPhase[NUM_WHALES];
+float wScale[NUM_WHALES];
+int   wKind[NUM_WHALES];
+
+// the whale being evaluated
+float gT;
+float gPhase;
+float gAmp;
+int   gKind;
+
+// ---- noise ----------------------------------------------------
+float hash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise3(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash13(i + vec3(0,0,0)), hash13(i + vec3(1,0,0)), f.x),
+        mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x),
+        mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+
+float noise2(vec2 x) {
+  vec2 i = floor(x);
+  vec2 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1,0)), f.x),
+             mix(hash12(i + vec2(0,1)), hash12(i + vec2(1,1)), f.x), f.y);
+}
+
+const mat3 ROT = mat3( 0.00,  0.80,  0.60,
+                      -0.80,  0.36, -0.48,
+                      -0.60, -0.48,  0.64);
+const mat2 ROT2 = mat2(0.80, 0.60, -0.60, 0.80);
+
+float fbm3(vec3 p, int oct) {
+  float s = 0.0, a = 0.5, w = 0.0;
+  for (int i = 0; i < 5; i++) {
+    if (i >= oct) break;
+    s += a * noise3(p);
+    w += a;
+    p = ROT * p * 2.03;
+    a *= 0.5;
+  }
+  return s / w;
+}
+
+float fbm2(vec2 p, int oct) {
+  float s = 0.0, a = 0.5, w = 0.0;
+  for (int i = 0; i < 5; i++) {
+    if (i >= oct) break;
+    s += a * noise2(p);
+    w += a;
+    p = ROT2 * p * 2.07;
+    a *= 0.5;
+  }
+  return s / w;
+}
+
+// ---- Cloud shapes ---------------------------------------------
+// Clouds are built from puffs:
+// large, medium and small ellipsoids scattered per cell and smoothly blended.
+// Where puffs gather is decided by a large-scale clustering field.
+
+vec4 hash42(vec2 p) {
+  vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+  p4 += dot(p4, p4.wzxy + 33.33);
+  return fract((p4.xxyz + p4.yzzw) * p4.zywx);
+}
+
+// Cluster density (0 = sparse puffs / 1 = puffs merge into big masses)
+float coverage(vec2 xz, int oct) {
+  float c = fbm2(xz * 0.03 + vec2(13.1, 7.7), oct);
+  return clamp((c - 0.5) * 2.6 + (uCoverage - 0.5) * 1.6 + 0.5, 0.0, 1.0);
+}
+
+float smin(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
+}
+
+// One layer of puffs; returns the approximate distance to the cloud surface
+float puffLayer(vec3 p, float cell, float seed, float prob,
+                vec2 rxR, vec2 ryR, vec2 cyR, float k) {
+  vec2 id = floor(p.xz / cell);
+  float d = 1e3;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 cid = id + vec2(float(i), float(j));
+      vec4 h = hash42(cid + seed);
+      // in thin areas, puffs shrink rather than vanish
+      float s = smoothstep(h.w - 0.12, h.w + 0.12, prob);
+      if (s <= 0.0) continue;
+      vec2 cxz = (cid + 0.2 + 0.6 * h.xy) * cell;
+      float h2 = fract(h.z * 7.13 + h.x * 3.1);
+      float h3 = fract(h.y * 5.31 + h.w * 2.7);
+      float sz = 0.35 + 0.65 * s;
+      float rx = mix(rxR.x, rxR.y, h.z) * cell * sz;
+      float ry = mix(ryR.x, ryR.y, h2) * sz;
+      float cy = mix(cyR.x, cyR.y, h3 * h3);
+      vec3 q = p - vec3(cxz.x, cy, cxz.y);
+      // flat bottom, puffy top
+      float ryy = q.y > 0.0 ? ry : ry * 0.45;
+      q /= vec3(rx, ryy, rx);
+      float e = (length(q) - 1.0) * min(rx, ryy);
+      d = smin(d, e, k);
+    }
+  }
+  return d;
+}
+
+// Distance field of all puffs; lod = true includes the small ones
+float cloudSDF(vec3 p, float cov, bool lod) {
+  float pBig = smoothstep(0.45, 0.9, cov) * 0.85;   // big masses only where dense
+  float pMid = 0.18 + 0.75 * cov;
+  float pSml = 0.32 + 0.6 * cov;                     // a few small puffs everywhere
+  float d = puffLayer(p, 11.0, 1.7, pBig, vec2(0.40, 0.65), vec2(1.6, 2.7), vec2(0.6, 1.0), 2.4);
+  d = smin(d, puffLayer(p, 4.6, 7.3, pMid, vec2(0.36, 0.60), vec2(0.9, 1.6), vec2(0.4, 1.3), 1.2), 1.2);
+  if (lod) {
+    d = smin(d, puffLayer(p, 2.3, 3.9, pSml, vec2(0.30, 0.52), vec2(0.45, 0.85), vec2(0.35, 1.9), 0.5), 0.5);
+  }
+  return d;
+}
+
+#define NOISE_AMP 0.55
+
+// Distance field to density: noise ripples the surface and carves rounded bumps into the edges
+float densityFromSDF(vec3 p, float sdf, bool detail) {
+  float y01 = (p.y - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT);
+  if (y01 < 0.0 || y01 > 1.0) return 0.0;
+  vec3 drift = vec3(uTime * 0.02, -uTime * 0.03, 0.0);
+  float n = fbm3(p * 0.34 + drift, detail ? 3 : 2);
+  float d = -sdf + (n - 0.5) * 2.0 * NOISE_AMP;
+  if (d <= 0.0) return 0.0;
+  if (detail) {
+    float dn = fbm3(p * 0.95 + vec3(0.0, uTime * 0.05, uTime * 0.03), 2);
+    float bl = 1.0 - abs(dn * 2.0 - 1.0);
+    d -= (1.0 - bl) * 0.38 * (1.0 - smoothstep(0.0, 0.55, d));
+    if (d <= 0.0) return 0.0;
+  }
+  d *= smoothstep(0.0, 0.08, y01);
+  return clamp(d * 1.7, 0.0, 1.0);
+}
+
+float hg(float c, float g) {
+  float g2 = g * g;
+  return (1.0 - g2) / (4.0 * 3.14159 * pow(1.0 + g2 - 2.0 * g * c, 1.5));
+}
+
+// Optical depth toward the light until leaving the cloud layer
+float lightMarch(vec3 p, float cov) {
+  float od = 0.0;
+  float stepL = 0.14;
+  for (int i = 0; i < 6; i++) {
+    p += sunDir * stepL;
+    if (p.y > CLOUD_TOP || p.y < CLOUD_BOT) break;
+    float s = cloudSDF(p, cov, false);
+    if (s < NOISE_AMP) od += densityFromSDF(p, s, false) * stepL;
+    stepL *= 1.55;
+  }
+  return od;
+}
+
+mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+
+float sdTri(vec2 p, vec2 a, vec2 b, vec2 c) {
+    vec2 e0 = b - a, e1 = c - b, e2 = a - c;
+    vec2 v0 = p - a, v1 = p - b, v2 = p - c;
+    vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+    vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+    vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+    float s = sign(e0.x * e2.y - e0.y * e2.x);
+    vec2 d = min(min(vec2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),
+                     vec2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),
+                     vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
+    return -sqrt(d.x) * sign(d.y);
+}
+
+float sdCapsule(vec3 p, vec3 a, vec3 b, float r) {
+    vec3 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - r;
+}
+
+// ---- Time of day (done in JavaScript in the p5.js version) -----
+// smoothstep that also works when a > b
+float sstep(float a, float b, float x) {
+  float t = clamp((x - a) / (b - a), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+vec3 dirFrom(float az, float el) {
+  return vec3(cos(el) * sin(az), sin(el), cos(el) * cos(az));
+}
+
+// sky colours (linear): 0 night / 1 twilight / 2 golden hour / 3 day / 4 dusk
+void skyKey(int k, out vec3 z, out vec3 h) {
+  if (k == 0)      { z = vec3(0.003, 0.007, 0.022); h = vec3(0.012, 0.020, 0.045); }
+  else if (k == 1) { z = vec3(0.030, 0.060, 0.180); h = vec3(0.450, 0.320, 0.360); }
+  else if (k == 2) { z = vec3(0.090, 0.190, 0.460); h = vec3(0.980, 0.640, 0.420); }
+  else if (k == 3) { z = vec3(0.110, 0.280, 0.700); h = vec3(0.660, 0.800, 0.960); }
+  else             { z = vec3(0.050, 0.060, 0.220); h = vec3(0.800, 0.300, 0.220); }
+}
+
+// the sky through the day: hour of each key and which colours it uses
+void skyAt(float hr, out vec3 z, out vec3 h) {
+  float H[11];
+  H[0] = 0.0; H[1] = 4.6; H[2] = 5.4; H[3] = 6.3; H[4] = 8.3; H[5] = 16.2;
+  H[6] = 17.7; H[7] = 18.4; H[8] = 19.3; H[9] = 20.4; H[10] = 24.0;
+  int K[11];
+  K[0] = 0; K[1] = 0; K[2] = 1; K[3] = 2; K[4] = 3; K[5] = 3;
+  K[6] = 2; K[7] = 4; K[8] = 1; K[9] = 0; K[10] = 0;
+  skyKey(0, z, h);
+  for (int i = ZERO; i < 10; i++) {
+    if (hr >= H[i] && hr <= H[i + 1]) {
+      float t = sstep(0.0, 1.0, (hr - H[i]) / (H[i + 1] - H[i]));
+      vec3 z0, h0, z1, h1;
+      skyKey(K[i], z0, h0);
+      skyKey(K[i + 1], z1, h1);
+      z = mix(z0, z1, t);
+      h = mix(h0, h1, t);
+    }
+  }
+}
+
+void setupScene() {
+  uTime = iTime;
+  float hr = mod(HOUR + iTime / 60.0 * DAY_CYCLE, 24.0);
+
+  // the sun rises at 6 and sets at 18; the moon takes a low arc through the night
+  float sunEl = 1.2 * sin((hr - 6.0) / 12.0 * PI);
+  float sunAz = (hr - 12.0) / 6.0 * 0.55;
+  float hn = hr < 12.0 ? hr + 24.0 : hr;
+  float moonEl = 0.32 * sin((hn - 18.0) / 12.0 * PI);
+  float moonAz = (hn - 24.0) / 6.0 * 0.6;
+
+  float dayK = sstep(0.02, 0.75, sunEl);
+  float nightK = 1.0 - sstep(-0.3, 0.0, sunEl);
+
+  // the lower the sun, the redder its light
+  vec3 sc = mix(vec3(1.0, 0.55, 0.26), vec3(1.0, 0.94, 0.86), sstep(0.0, 0.55, sunEl));
+  float sunI = sstep(-0.12, 0.04, sunEl) * (3.0 + 0.6 * dayK);
+  sc *= sunI;
+  float moonI = sstep(-0.02, 0.12, moonEl) * nightK * 0.55;
+
+  uSunDir = dirFrom(sunAz, sunEl);
+  uMoonDir = dirFrom(moonAz, moonEl);
+  // the brighter of the two lights the scene
+  bool useSun = sunI * 0.25 >= moonI;
+  sunDir = useSun ? uSunDir : uMoonDir;
+  sunCol = useSun ? sc : vec3(0.62, 0.70, 0.90) * moonI;
+  uSunDiscCol = sc * sstep(-0.03, 0.01, sunEl);
+  uMoonVis = sstep(-0.03, 0.02, moonEl) * (0.25 + 0.75 * nightK);
+  skyAt(hr, skyZenith, skyHorizon);
+  uWarm = (1.0 - dayK * 0.6) * (1.0 - nightK);
+  uStars = sstep(-0.06, -0.3, sunEl);
+  uExposure = 0.68 + (2.1 - 0.68) * nightK;
+}
+
+// ---- Sky ------------------------------------------------------
+vec3 sky(vec3 rd) {
+  float h = max(rd.y, 0.0);
+  float sd = max(dot(rd, sunDir), 0.0);
+  vec3 c = mix(skyHorizon, skyZenith, 1.0 - exp(-h * 6.5));
+  // brighter, warmer horizon on the sun's side
+  float sideK = pow(max(dot(normalize(vec3(rd.x, 0.0, rd.z) + 1e-5), normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0), 3.0);
+  c = mix(c, c * vec3(1.3, 1.05, 0.85), sideK * (1.0 - h) * uWarm);
+  c += sunCol * (0.025 * pow(sd, 4.0) + 0.14 * pow(sd, 40.0) + 0.6 * pow(sd, 600.0));
+  return c;
+}
+
+// thin cirrus high above
+vec3 cirrus(vec3 rd, vec3 c) {
+  if (rd.y <= 0.0) return c;
+  vec2 uv = rd.xz / (rd.y + 0.08) * 1.6 + vec2(uTime * 0.01, uTime * 0.004);
+  vec2 st = vec2(uv.x * 0.35, uv.y * 1.6);           // stretched sideways into streaks
+  float n = fbm2(st + fbm2(uv * 0.7, 3) * 1.5, 5);
+  float m = smoothstep(0.55, 0.8, n) * smoothstep(0.0, 0.12, rd.y);
+  float sd = max(dot(rd, sunDir), 0.0);
+  vec3 cc = skyHorizon * 0.9 + sunCol * (0.15 + 0.5 * pow(sd, 8.0));
+  return mix(c, cc, m * 0.25);
+}
+
+vec3 sunDisc(vec3 rd) {
+  float sd = dot(rd, uSunDir);
+  return uSunDiscCol * smoothstep(0.99955, 0.99975, sd) * 14.0;
+}
+
+// the moon: a disc with faint maria, and a glow around it
+vec3 moon(vec3 rd, vec3 c) {
+  if (uMoonVis <= 0.0) return c;
+  float md = dot(rd, uMoonDir);
+  c += vec3(0.55, 0.65, 0.9) * (0.10 * pow(max(md, 0.0), 900.0) + 0.02 * pow(max(md, 0.0), 40.0)) * uMoonVis;
+  float R = 0.024;
+  if (md > cos(R * 1.1)) {
+    vec3 mr = normalize(cross(vec3(0.0, 1.0, 0.0), uMoonDir));
+    vec3 mu = cross(uMoonDir, mr);
+    vec2 lp = vec2(dot(rd, mr), dot(rd, mu)) / sin(R);
+    float r2 = dot(lp, lp);
+    float a = 1.0 - smoothstep(0.86, 1.0, sqrt(r2));
+    float maria = fbm2(lp * 1.7 + vec2(3.1, 1.3), 4);
+    float limb = sqrt(max(1.0 - r2, 0.0));
+    vec3 ms = vec3(0.96, 0.94, 0.88) * (0.62 + 0.38 * smoothstep(0.38, 0.62, maria)) * (0.7 + 0.3 * limb);
+    c = mix(c, ms * 1.6, a * uMoonVis);
+  }
+  return c;
+}
+
+// stars and a faint milky way
+vec3 stars(vec3 rd) {
+  if (uStars <= 0.0 || rd.y <= 0.0) return vec3(0.0);
+  vec3 p = rd * 130.0;
+  vec3 id = floor(p);
+  vec3 f = fract(p) - 0.5;
+  float h = hash13(id);
+  vec3 col = vec3(0.0);
+  if (h > 0.991) {
+    vec3 off = (vec3(hash13(id + 1.7), hash13(id + 3.1), hash13(id + 7.3)) - 0.5) * 0.5;
+    float dd = length(f - off);
+    float b = (h - 0.991) / 0.009;
+    float tw = 0.65 + 0.35 * sin(uTime * (1.5 + h * 4.0) + h * 300.0);
+    vec3 tint = mix(vec3(0.7, 0.8, 1.0), vec3(1.0, 0.85, 0.7), hash13(id + 9.9));
+    col = tint * exp(-dd * dd * 22.0) * (0.15 + b * b * 1.4) * tw;
+  }
+  float band = exp(-pow(dot(rd, normalize(vec3(0.55, 0.35, -0.75))) * 3.2, 2.0));
+  col += vec3(0.05, 0.06, 0.09) * band * smoothstep(0.35, 0.75, fbm2(rd.xz / (rd.y + 0.3) * 3.0, 4));
+  return col * uStars * smoothstep(0.0, 0.25, rd.y);
+}
+
+// haze near the horizon (where the distant cloud sea fades out)
+vec3 hazeColor(vec3 rd) {
+  vec3 hd = normalize(vec3(rd.x, 0.015, rd.z));
+  vec3 c = sky(hd);
+  float sd = max(dot(hd, sunDir), 0.0);
+  // light on the far cloud tops
+  c = mix(c, c * 0.85 + sunCol * 0.12, 0.5) + sunCol * 0.10 * pow(sd, 6.0);
+  return c;
+}
+
+// ---- Ocean far below ------------------------------------------
+vec3 ocean(vec3 ro, vec3 rd, float t) {
+  vec3 p = ro + rd * t;
+
+  // small ripples only, seen from so high up
+  vec2 w = p.xz * 1.6;
+  float e = 0.05;
+  float h0 = fbm2(w + uTime * 0.25, 3);
+  float hx = fbm2(w + vec2(e, 0.0) + uTime * 0.25, 3);
+  float hz = fbm2(w + vec2(0.0, e) + uTime * 0.25, 3);
+  vec3 n = normalize(vec3(-(hx - h0) / e * 0.06, 1.0, -(hz - h0) / e * 0.06));
+
+  // shadow of the clouds above: how dense the layer is toward the sun
+  vec3 pc = p + sunDir * ((CLOUD_BOT + 1.2 - p.y) / max(sunDir.y, 0.05));
+  float shadow = 1.0 - 0.9 * smoothstep(0.15, 0.65, coverage(pc.xz, 3));
+  // under the clouds the skylight is blocked too
+  float skyOcc = 1.0 - 0.75 * smoothstep(0.1, 0.7, coverage(p.xz, 2));
+
+  vec3 r = reflect(rd, n);
+  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, -rd), 0.0), 5.0);
+  vec3 water = vec3(0.003, 0.03, 0.075) * (0.3 + 0.7 * shadow) * sunCol * 0.5
+             + vec3(0.005, 0.04, 0.10) * skyOcc;
+  vec3 refl = sky(r) * skyOcc * 0.7;
+  vec3 col = mix(water, refl, fres);
+  float spec = pow(max(dot(r, sunDir), 0.0), 180.0);
+  col += sunCol * spec * 2.5 * shadow;
+
+  // the air between the cloud base and the sea
+  float depth = (CLOUD_BOT - OCEAN_Y) / max(-rd.y, 0.05);
+  vec3 air = mix(skyZenith, skyHorizon, 0.25) * 0.35 * (0.4 + 0.6 * skyOcc);
+  return mix(air, col, exp(-depth * 0.02));
+}
+
+vec3 aces(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+// ---- the creatures --------------------------------------------
+// u runs from the snout (0) to the tail root (1)
+
+// the spine bends up and down for whales, side to side for the whale shark
+float spineY(float u) {
+    if (gKind == SHARK) return 0.02 * sin(gPhase * 0.5);
+    return gAmp * pow(u, 2.6) * sin(gPhase - 3.0 * u) + 0.03 * sin(gPhase + 1.2);
+}
+float spineZ(float u) {
+    if (gKind != SHARK) return 0.0;
+    return 0.8 * gAmp * pow(u, 2.0) * sin(gPhase - 3.0 * u);
+}
+
+// half height (x) and half width (y) of the body at u
+vec2 radii(float u) {
+    float ry, rz;
+    if (gKind == SPERM) {
+        // a huge blunt box of a head, a third of the body
+        float f = min(u / 0.07, 1.0);
+        float front = pow(f * (2.0 - f), 0.35);
+        float back = mix(1.0, 0.08, pow(smoothstep(0.40, 1.0, u), 0.75));
+        float r = BODY_R * 1.05 * front * back + 0.002;
+        ry = r * mix(1.18, 1.0, smoothstep(0.25, 0.42, u)) * mix(1.0, 1.4, smoothstep(0.70, 0.95, u));
+        rz = r * mix(0.88, 1.0, smoothstep(0.25, 0.42, u)) * mix(1.0, 0.5, smoothstep(0.70, 0.95, u));
+    } else if (gKind == SHARK) {
+        // a broad, flat head and a thick body tapering to the tail
+        float f = min(u / 0.10, 1.0);
+        float front = pow(f * (2.0 - f), 0.5);
+        float back = mix(1.0, 0.10, pow(smoothstep(0.35, 1.0, u), 0.9));
+        float r = BODY_R * front * back + 0.002;
+        ry = r * mix(0.62, 1.0, smoothstep(0.0, 0.35, u));
+        rz = r * mix(1.25, 1.0, smoothstep(0.0, 0.40, u)) * mix(1.0, 0.85, smoothstep(0.70, 0.95, u));
+    } else {
+        // whales: long head and slender body (fin whale slimmer, humpback stockier,
+        // the colourful one rounder and cuter)
+        float fin = gKind == FIN ? 1.0 : 0.0;
+        float hump = gKind == HUMP ? 1.0 : 0.0;
+        float aur = gKind == AURORA ? 1.0 : 0.0;
+        float f = min(u / (0.30 - 0.02 * fin - 0.04 * hump - 0.08 * aur), 1.0);
+        float front = pow(f * (2.0 - f), 0.75 + 0.15 * fin - 0.10 * hump - 0.20 * aur);
+        float back = mix(1.0, 0.07, pow(smoothstep(0.40 - 0.04 * hump - 0.05 * aur, 1.0, u), 0.8));
+        float r = BODY_R * (1.0 - 0.14 * fin + 0.15 * hump + 0.06 * aur) * front * back + 0.002;
+        // flat, U-shaped head; the tail stock is tall and narrow
+        ry = r * mix(0.78, 1.0, smoothstep(0.05, 0.35, u)) * mix(1.0, 1.5, smoothstep(0.68, 0.95, u));
+        rz = r * mix(mix(1.20, 1.05, fin), 1.0, smoothstep(0.08, 0.40, u)) * mix(1.0, 0.5, smoothstep(0.68, 0.95, u));
+    }
+    return vec2(ry, rz);
+}
+
+vec3 toLocal(vec3 p, int i) {
+    vec3 q = p - wPos[i];
+    q.xz = rot(wYaw[i]) * q.xz;
+    q = vec3(-q.x, q.y, -q.z);          // they face world -x
+    q.xy = rot(wPitch[i]) * q.xy;
+    q.yz = rot(wRoll[i]) * q.yz;       // lean into the turns
+    return q / wScale[i];
+}
+
+// one ring of the body: spine height, half height above and below, half width
+vec4 ring(float u) {
+    vec2 r = radii(u);
+    float top = 1.0, bot = 1.0;
+    if (gKind == SPERM) {
+        // the hump and a row of knuckles along the back
+        float knuckles = 0.05 * max(sin((u - 0.70) * 90.0), 0.0) * step(0.70, u) * step(u, 0.88);
+        top = 1.0 + 0.20 * exp(-pow((u - 0.62) / 0.04, 2.0)) + knuckles;
+    } else if (gKind == SHARK) {
+        top = 1.0 + 0.05 * smoothstep(0.1, 0.4, u);       // a ridged back
+    } else {
+        float hd = 1.0 - smoothstep(0.15, 0.45, u);
+        float soft = gKind == AURORA ? 0.4 : 1.0;
+        top = 1.0 - 0.22 * hd * soft;    // flat top of the head
+        bot = 1.0 + 0.12 * hd * soft;    // deep lower jaw
+        if (gKind == HUMP) top += 0.10 * exp(-pow((u - 0.66) / 0.05, 2.0));   // the hump under the fin
+    }
+    return vec4(spineY(u), r.x * top, r.x * bot, r.y);
+}
+
+// distance to a smooth tube: an ellipse whose top and bottom halves can differ,
+// squared off into a rounded box for the sperm whale's head
+float tube(vec2 c, vec4 R, float u) {
+    float ry = mix(R.z, R.y, smoothstep(-0.5, 0.5, c.x / (0.5 * (R.y + R.z))));
+    vec2 e = abs(c / vec2(ry, R.w));
+    float pn = gKind == SPERM ? mix(3.0, 2.0, smoothstep(0.22, 0.40, u)) : 2.0;
+    float k = pow(pow(e.x, pn) + pow(e.y, pn), 1.0 / pn);
+    return (k - 1.0) * min(ry, R.w);
+}
+
+// the body alone, without fins
+float bodyDist(vec3 q) {
+    float s = HALF_L - q.x;
+    float u = s / BODY_L;
+    float uc = clamp(u, 0.0, 1.0);
+    vec4 R = ring(uc);
+    vec2 c = vec2(q.y - R.x, q.z - spineZ(uc));
+    float d = tube(c, R, uc);
+    if (s < 0.0) d = length(vec3(s, c));
+    if (u > 1.0) d = max(d, (u - 1.0) * BODY_L);
+    return d;
+}
+
+// a thin triangular fin standing on the back at u
+float dorsal(vec3 q, float uf, vec2 a, vec2 b, vec2 c) {
+    vec4 R = ring(uf);
+    vec2 fp = vec2(q.x - (HALF_L - uf * BODY_L), q.y - R.x - R.y * 0.85);
+    float th = 0.028 * (1.0 - clamp(fp.y / max(c.y, 0.1), 0.0, 1.0)) + 0.006;
+    return max(sdTri(fp, a, b, c), abs(q.z - spineZ(uf)) - th);
+}
+
+// a flat, tapering flipper on each side
+float flipper(vec3 q, float up, float len, float width, float taper, vec3 dir) {
+    vec4 R = ring(up);
+    vec3 a = vec3(HALF_L - up * BODY_L, R.x - R.z * 0.45, R.w * 0.72);
+    vec3 pa = vec3(q.x, q.y, abs(q.z - spineZ(up))) - a;
+    dir = normalize(dir);
+    float h = clamp(dot(pa, dir) / len, 0.0, 1.0);
+    vec3 v = pa - dir * h * len;
+    vec3 nf = normalize(cross(dir, vec3(1.0, 0.0, 0.0)));  // the flat side of the flipper
+    float vn = dot(v, nf);
+    float vo = length(v - nf * vn);
+    float rw = width * (1.0 - taper * h) + 0.012;
+    float rt = 0.035 * (1.0 - 0.60 * h) + 0.008;
+    return (length(vec2(vo / rw, vn / rt)) - 1.0) * rt;
+}
+
+// a tail blade: b runs back from its root, 'across' along its span, 'thick' through it
+float blade(float b, float across, float thick, float span, float sweep, float chord0,
+            float notch, float serr) {
+    float z = abs(across) / span;
+    float le = sweep * span * pow(z, 1.4) - 0.03;
+    float chord = chord0 * (1.0 - pow(min(z, 1.0), 1.5)) + 0.02;
+    float te = le + chord - notch * (1.0 - smoothstep(0.0, 0.16, z)) - serr * abs(sin(z * 26.0));
+    float d2 = max(max(le - b, b - te) * 0.8, abs(across) - span);
+    float th = 0.05 * (1.0 - 0.8 * min(z, 1.0)) + 0.008;
+    vec2 w = vec2(d2, abs(thick) - th);
+    return length(max(w, 0.0)) + min(max(w.x, w.y), 0.0) - 0.014;
+}
+
+float creature(vec3 q) {
+    int k = gKind;
+    float d = bodyDist(q);
+    float flap = sin(gPhase + 0.6);
+
+    if (k == SPERM) {
+        // narrow lower jaw tucked under the head
+        vec2 r0 = radii(0.05), r1 = radii(0.30);
+        vec3 a = vec3(HALF_L - 0.05 * BODY_L, spineY(0.05) - r0.x * 0.95, 0.0);
+        vec3 b = vec3(HALF_L - 0.30 * BODY_L, spineY(0.30) - r1.x * 0.80, 0.0);
+        d = smin(d, sdCapsule(q, a, b, 0.07), 0.10);
+    }
+
+    // dorsal fins: tiny on the blue whale, hooked on the fin whale, a stub on the
+    // humpback's hump, two tall ones on the whale shark, none on the sperm whale
+    int nd = k == SPERM ? 0 : (k == SHARK ? 2 : 1);
+    for (int j = ZERO; j < nd; j++) {
+        float uf = 0.76;
+        vec2 fa = vec2(0.24, -0.06), fb = vec2(-0.06, -0.06), fc = vec2(-0.12, 0.13);
+        if (k == FIN)    { uf = 0.70; fa = vec2(0.30, -0.06); fc = vec2(-0.18, 0.22); }
+        if (k == HUMP)   { uf = 0.67; fa = vec2(0.18, -0.06); fc = vec2(-0.08, 0.10); }
+        if (k == AURORA) { uf = 0.72; fa = vec2(0.22, -0.06); fc = vec2(-0.14, 0.16); }
+        if (k == SHARK) {
+            if (j == 0) { uf = 0.50; fa = vec2(0.36, -0.06); fb = vec2(-0.10, -0.06); fc = vec2(-0.24, 0.55); }
+            else        { uf = 0.78; fa = vec2(0.12, -0.04); fb = vec2(-0.05, -0.04); fc = vec2(-0.09, 0.16); }
+        }
+        d = smin(d, dorsal(q, uf, fa, fb, fc), 0.06);
+    }
+
+    // flippers: long and slender, very long wings on the humpback, short paddles on
+    // the sperm whale, broad and level on the whale shark
+    {
+        float up = 0.25, len = 0.80, width = 0.10, taper = 0.75;
+        vec3 dir = vec3(-0.55, -0.50 + 0.30 * flap, 0.66);
+        if (k == FIN)    len = 0.70;
+        if (k == AURORA) { len = 0.95; width = 0.13; }
+        if (k == SPERM)  { up = 0.34; len = 0.45; width = 0.14; taper = 0.5; }
+        if (k == HUMP)   { up = 0.26; len = 1.90; width = 0.16; taper = 0.6;
+                           dir = vec3(-0.35, -0.22 + 0.45 * sin(gPhase * 0.5 + 0.6), 0.90); }
+        if (k == SHARK)  { up = 0.30; len = 0.85; width = 0.17; taper = 0.7;
+                           dir = vec3(-0.45, -0.28 + 0.05 * flap, 0.85); }
+        d = smin(d, flipper(q, up, len, width, taper, dir), k == HUMP ? 0.10 : 0.08);
+    }
+
+    // tail: level flukes on the whales, an upright tail fin on the whale shark
+    {
+        float ur = 0.965;
+        float b = -(q.x - (HALF_L - ur * BODY_L));
+        float yy = q.y - spineY(ur), zz = q.z - spineZ(ur);
+        float slope, across, span, sweep = 0.50, chord0 = 0.32, notch = 0.09, serr = 0.0;
+        if (k == SHARK) {
+            slope = (spineZ(1.0) - spineZ(0.9)) / (0.1 * BODY_L);
+            across = yy;
+            yy = zz;                     // the blade swings side to side
+            span = across > 0.0 ? 0.95 : 0.55;
+            sweep = 0.55; chord0 = 0.30; notch = 0.0;
+        } else {
+            slope = (spineY(1.0) - spineY(0.9)) / (0.1 * BODY_L);
+            across = q.z;
+            span = k == SPERM ? 0.95 : (k == FIN ? 0.75 : (k == HUMP ? 1.05 : (k == AURORA ? 0.95 : 0.85)));
+            if (k == SPERM) { sweep = 0.40; chord0 = 0.40; }
+            if (k == HUMP) serr = 0.015;      // the ragged trailing edge
+        }
+        float a = atan(slope) + 0.50 * cos(gPhase - 3.4);
+        float ca = cos(a), sa = sin(a);
+        float b2 = b * ca + yy * sa;
+        float t2 = -b * sa + yy * ca;
+        d = smin(d, blade(b2, across, t2, span, sweep, chord0, notch, serr), 0.07);
+    }
+    return d;
+}
+
+// distance to the nearest creature (x) and which one (y)
+vec2 map(vec3 p) {
+    vec2 res = vec2(1e9, -1.0);
+    for (int i = ZERO; i < NUM_WHALES; i++) {
+        // skip the detail while far from its bounding sphere
+        float ds = length(p - wPos[i]) - 4.1 * wScale[i];
+        if (ds > 0.4) {
+            if (ds < res.x) res = vec2(ds, float(i));
+            continue;
+        }
+        gKind = wKind[i];
+        gPhase = wPhase[i];
+        gAmp = wAmp[i];
+        float d = creature(toLocal(p, i)) * wScale[i];
+        if (d < res.x) res = vec2(d, float(i));
+    }
+    return res;
+}
+
+// ---- colouring ------------------------------------------------
+vec3 pastel(float x) {
+    return 0.62 + 0.36 * cos(TAU * (x + vec3(0.0, 0.33, 0.67)));
+}
+
+vec3 skin(vec3 p, vec3 n, vec3 rd, int i, float shade) {
+    gKind = wKind[i];
+    gPhase = wPhase[i];
+    gAmp = wAmp[i];
+    int k = gKind;
+    vec3 q = toLocal(p, i);
+    float u = clamp((HALF_L - q.x) / BODY_L, 0.0, 1.0);
+    vec4 R = ring(u);
+    vec2 c = vec2(q.y - R.x, q.z - spineZ(u));
+    float yn = c.x / (c.x > 0.0 ? R.y : R.z);   // -1 belly ... +1 back
+    float ang = atan(yn, c.y / R.w);            // around the body
+    float side = step(0.0, q.z);                // 1 on the right
+    float fin = smoothstep(0.01, 0.04, bodyDist(q));   // 1 on fins, flippers and tail
+    float tail = step(0.92, u);
+
+    vec3 col;
+    vec3 emit = vec3(0.0);
+    float ue = 0.195, eyeY = -0.30, eyeR = 0.035;
+    if (k == SPERM) {
+        col = mix(SPERM_SKIN * 0.88, SPERM_SKIN * 1.06, smoothstep(0.35, 0.0, u));
+        // the pale mouth along the lower jaw
+        float jaw = smoothstep(-0.70, -0.95, yn) * (1.0 - smoothstep(0.28, 0.33, u));
+        col = mix(col, SPERM_PALE, jaw * 0.8);
+        ue = 0.30;
+        eyeY = -0.55;
+    } else if (k == FIN) {
+        // dark back, white belly, and the white lower jaw on the right side only
+        col = mix(FIN_BELLY, FIN_BACK, smoothstep(-0.45, -0.10, yn));
+        float rightJaw = side * (1.0 - smoothstep(0.20, 0.30, u)) * smoothstep(0.15, -0.25, yn);
+        col = mix(col, FIN_BELLY, rightJaw);
+    } else if (k == HUMP) {
+        // dark back, a mottled white throat, white flippers and flukes beneath
+        float wob = 0.25 * (noise2(vec2(u * 18.0, q.z * 4.0)) - 0.5);
+        col = mix(HUMP_BELLY, HUMP_BACK, smoothstep(-0.55, -0.20, yn + wob));
+        // knobs on top of the head
+        vec2 g = q.xz * 9.0;
+        float knob = (1.0 - smoothstep(0.16, 0.26, length(fract(g) - 0.5))) * step(0.45, hash12(floor(g)));
+        col = mix(col, HUMP_BACK * 2.4, knob * smoothstep(0.24, 0.16, u) * smoothstep(0.0, 0.3, yn));
+        col = mix(col, HUMP_BELLY, fin * (1.0 - tail));
+        col = mix(col, HUMP_BELLY, fin * tail * smoothstep(0.2, -0.3, n.y));
+        ue = 0.19;
+        eyeY = -0.32;
+    } else if (k == SHARK) {
+        // dark blue back with pale spots and a grid of stripes, white belly
+        col = mix(SHARK_BELLY, SHARK_BACK, smoothstep(-0.45, -0.15, yn));
+        vec2 g = fin > 0.5 ? q.xy * 7.0 : vec2(q.x * mix(9.0, 6.0, smoothstep(0.0, 0.3, u)), ang * 3.2);
+        vec2 f = fract(g) - 0.5;
+        vec2 jit = vec2(hash12(floor(g)), hash12(floor(g) + 4.1)) - 0.5;
+        float spot = 1.0 - smoothstep(0.13, 0.21, length(f - jit * 0.25));
+        float stripe = (1.0 - smoothstep(0.02, 0.06, abs(f.x))) * (1.0 - fin);
+        float back = smoothstep(-0.30, 0.0, yn);
+        col = mix(col, SHARK_SPOT, max(spot, stripe * 0.6) * back);
+        // the wide mouth right across the front
+        float mouth = (1.0 - smoothstep(0.04, 0.10, abs(yn + 0.25))) * (1.0 - smoothstep(0.02, 0.04, u));
+        col *= 1.0 - 0.8 * mouth;
+        ue = 0.06;
+        eyeY = 0.05;
+        eyeR = 0.025;
+    } else if (k == AURORA) {
+        // a soft rainbow running along the body, paler beneath
+        col = pastel(u * 0.9 + 0.12 * yn + gT * 0.03);
+        col = mix(col, vec3(0.95), 0.35 * smoothstep(-0.2, -0.7, yn));
+        col = mix(col, pastel(u * 0.9 + 0.5 + gT * 0.03) * 1.1, fin);
+        // two rows of glowing spots along each side, a light running down them
+        float x = u * 28.0;
+        float row1 = length(vec2(fract(x) - 0.5, (yn - 0.30) * 3.0));
+        float row2 = length(vec2(fract(x + 0.5) - 0.5, (yn + 0.10) * 3.0));
+        float dots = (1.0 - smoothstep(0.10, 0.22, min(row1, row2))) * (1.0 - fin) * step(0.08, u) * step(u, 0.85);
+        float pulse = 0.55 + 0.45 * sin(gT * 2.0 - u * 14.0);
+        emit = pastel(u * 0.9 + 0.25 + gT * 0.05) * dots * pulse;
+        ue = 0.17;
+        eyeY = -0.18;
+        eyeR = 0.048;
+    } else {
+        col = mix(BLUE_BELLY, BLUE_BACK, smoothstep(-0.5, 0.1, yn));
+    }
+
+    // small eye
+    vec4 re = ring(ue);
+    vec3 eye = vec3(HALF_L - ue * BODY_L, re.x + re.z * eyeY, re.w * 0.93);
+    float de = length(vec3(q.x, q.y, abs(q.z - spineZ(ue))) - eye);
+    col = mix(col, vec3(0.02, 0.03, 0.08), 1.0 - smoothstep(eyeR, eyeR + 0.015, de));
+
+    // sunlight, the sky above, and the glow of the bright cloud sea below
+    float ndl = dot(n, sunDir);
+    float dif = max(ndl, 0.0) * shade;
+    float wrap = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
+    vec3 skyAmb = mix(skyHorizon * 0.8, skyZenith * 1.3, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    vec3 bounce = (sunCol * 0.09 + skyHorizon * 0.22) * max(-n.y, 0.0);
+    float rim = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
+    float behind = pow(max(dot(rd, sunDir), 0.0), 2.0);   // silver edges against the sun
+    float spec = pow(max(dot(reflect(rd, n), sunDir), 0.0), 24.0);
+
+    vec3 lit = col * (sunCol * (0.95 * dif + 0.05 * wrap) + skyAmb * 0.6 + bounce)
+             + sunCol * (rim * (0.05 + 0.55 * behind) + spec * 0.06)
+             + emit * 1.1;
+    // a glint in the eye
+    lit += sunCol * 0.25 * (1.0 - smoothstep(0.0, 0.012, de - eyeR * 0.35)) * step(0.0, q.y - eye.y);
+    return lit;
+}
+
+// ---- where everyone swims -------------------------------------
+// Each whale swims round a wide oval loop that runs from near the camera to
+// far into the haze, rising and sinking as it goes (some dip into the clouds). It speeds up and glides
+// along the way, beating its flukes faster when it speeds up.
+
+// where along its loop a whale is at time t (an angle)
+float loopAngle(float t, float period, float offset) {
+    float w = TAU / period;
+    return w * t + offset + SPEED_CHANGE * sin(w * 2.7 * t + offset * 3.1) / 2.7;
+}
+
+vec3 loopPos(vec3 cen, vec3 rad, float dir, float a) {
+    return cen + vec3(rad.x * cos(a), rad.y * sin(2.0 * a + cen.x), dir * rad.z * sin(a));
+}
+
+void setWhale(int i, int kind, float scale, vec3 cen, vec3 rad, float dir,
+              float period, float offset, float stroke) {
+    float a = loopAngle(gT, period, offset);
+    vec3 p = loopPos(cen, rad, dir, a);
+    vec3 v = loopPos(cen, rad, dir, a + 0.02) - p;          // heading
+    vec3 v2 = loopPos(cen, rad, dir, a + 0.06) - loopPos(cen, rad, dir, a + 0.04);
+    float speed = 1.0 + SPEED_CHANGE * cos(TAU / period * 2.7 * gT + offset * 3.1);
+
+    wKind[i] = kind;
+    wScale[i] = scale;
+    wPos[i] = p;
+    wDir[i] = normalize(v);
+    wYaw[i] = atan(-v.z, -v.x);
+    wPitch[i] = atan(v.y, length(v.xz));
+    // bank: how fast the heading is turning
+    float turn = v.x * v2.z - v.z * v2.x;
+    wRoll[i] = clamp(-turn / (dot(v.xz, v.xz) + 1e-4) * 2.5, -0.22, 0.22);
+    // the fluke beat follows the distance swum: faster when it speeds up
+    wPhase[i] = a * period / (STROKE_SECONDS * stroke);
+    wAmp[i] = FLUKE_AMP * (0.55 + 0.45 * clamp(speed, 0.0, 1.4));
+}
+
+void placeWhales() {
+    float P = LOOP_SECONDS;
+    // each keeps to its own height so they pass above and below each other
+    // (the cloud tops are at y = 4, the camera at y = 8)
+    // the blue whale: the biggest, on the widest loop through the middle
+    setWhale(0, BLUE, 1.15, vec3(0.5, 7.4, 0.0), vec3(7.0, 0.5, 5.2), 1.0, P, 0.0, 1.2);
+    // the fin whale: high up, the other way round
+    setWhale(1, FIN, 0.85, vec3(-0.5, 11.0, -2.0), vec3(8.0, 0.5, 4.4), -1.0, P * 0.85, 2.2, 1.0);
+    // the humpback and her calf, side by side, with their long white flippers
+    vec3 cen = vec3(1.0, 9.2, 0.7), rad = vec3(6.2, 0.4, 4.6);
+    setWhale(2, HUMP, 0.72, cen, rad, -1.0, P * 1.05, 4.4, 1.0);
+    setWhale(3, HUMP, 0.32, cen + vec3(0.0, 0.6, 0.0), rad + vec3(0.45, 0.0, 0.4), -1.0, P * 1.05, 4.4 - 0.10, 0.55);
+    // the colourful whale, a little below the blue whale
+    setWhale(4, AURORA, 0.60, vec3(2.0, 6.0, 1.5), vec3(5.0, 0.4, 3.6), 1.0, P * 0.8, 5.2, 0.8);
+    // the whale shark, slow and low, skimming the cloud tops
+    setWhale(5, SHARK, 0.55, vec3(-1.5, 5.0, -1.5), vec3(6.5, 0.5, 3.6), -1.0, P * 1.3, 1.0, 0.5);
+    // the sperm whale dives into the clouds and rises out of them again
+    setWhale(6, SPERM, 0.62, vec3(0.5, 4.6, -0.5), vec3(6.0, 1.5, 4.4), 1.0, P * 0.9, 3.6, 0.9);
+}
+
+// how much sunlight reaches p past the whales above it (1 = none in the way):
+// each whale is taken as a thick line from snout to tail, seen from the sun;
+// 'self' is skipped (a whale's own shading already darkens its far side)
+float whaleShadow(vec3 p, int self) {
+    float s = 1.0;
+    for (int i = ZERO; i < NUM_WHALES; i++) {
+        if (i == self) continue;
+        float L = HALF_L * 0.92 * wScale[i];
+        vec3 a = wPos[i] + wDir[i] * L - p;
+        vec3 b = wPos[i] - wDir[i] * L - p;
+        // flatten onto the plane facing the sun
+        vec3 a2 = a - sunDir * dot(a, sunDir);
+        vec3 b2 = b - sunDir * dot(b, sunDir);
+        vec3 ba = b2 - a2;
+        float h = clamp(-dot(a2, ba) / dot(ba, ba), 0.0, 1.0);
+        float d = length(a2 + ba * h);
+        float up = dot(mix(a, b, h), sunDir);             // how far toward the sun the whale is
+        float r = BODY_R * wScale[i] * (1.5 - 1.0 * h * h);    // a little wider for the flippers
+        float soft = 0.35 * r + 0.025 * max(up, 0.0);       // softer the further it falls
+        s *= 1.0 - 0.85 * step(0.0, up) * smoothstep(r + soft, r - soft, d);
+    }
+    return mix(1.0, s, WHALE_SHADOWS);
+}
+
+// ---------------------------------------------------------------
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    setupScene();
+    gT = iTime;
+    placeWhales();
+
+    vec2 uv = (2.0 * fragCoord - iResolution.xy) / iResolution.y;
+
+    // camera: just above the whales' heads, looking across the cloud sea
+    float yaw0 = (HOUR - 12.0) / 6.0 * 0.55 - 0.62;   // the sun off to the right
+    float yaw = yaw0 + (iMouse.z > 0.0 ? (iMouse.x / iResolution.x - 0.5) * 2.4 : 0.0);
+    vec3 ta = vec3(0.3, 7.0, 0.0);
+    vec3 ro = ta - vec3(11.5 * sin(yaw), -1.0, 11.5 * cos(yaw));
+    vec3 fw = normalize(ta - ro);
+    vec3 rt = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+    vec3 up = cross(fw, rt);
+    vec3 rd = normalize(uv.x * rt + uv.y * up + 1.75 * fw);
+
+    // the whales
+    float tW = 1e9;
+    float id = -1.0;
+    {
+        float tt = 0.5;
+        for (int i = ZERO; i < 180; i++) {
+            vec2 h = map(ro + rd * tt);
+            if (h.x < 0.001 * tt) { tW = tt; id = h.y; break; }
+            tt += h.x * 0.7;
+            if (tt > 60.0) break;
+        }
+    }
+    vec3 whale = vec3(0.0);
+    if (tW < 1e8) {
+        vec3 p = ro + rd * tW;
+        vec3 n = vec3(0.0);
+        for (int i = ZERO; i < 4; i++) {
+            vec3 e = 0.5773 * (2.0 * vec3((((i + 3) >> 1) & 1), ((i >> 1) & 1), (i & 1)) - 1.0);
+            n += e * map(p + 0.002 * e).x;
+        }
+        n = normalize(n);
+        int wi = int(id + 0.5);
+        whale = skin(p, n, rd, wi, whaleShadow(p, wi));
+        // a touch of air between us and them
+        whale = mix(whale, hazeColor(rd), 1.0 - exp(-tW * 0.008));
+    }
+
+    // the cloud sea drifts past: move the clouds rather than the whales
+    vec3 drift = vec3(sin(yaw0), 0.0, cos(yaw0)) * uTime * uSpeed;
+    vec3 roC = ro + drift;
+
+    vec3 bg = sky(rd);
+    vec3 col = vec3(0.0);
+    float T = 1.0;
+
+    if (rd.y < 0.0) {
+        float tEnter = (CLOUD_TOP - ro.y) / rd.y;
+        float tExit  = min(min((CLOUD_BOT - ro.y) / rd.y, MAX_DIST), tW);
+        vec3 haze = hazeColor(rd);
+
+        // the sea glimpsed through gaps in the clouds
+        float tOcean = (OCEAN_Y - ro.y) / rd.y;
+        bg = ocean(roC, rd, tOcean);
+
+        if (tEnter < MAX_DIST) {
+            float cosT = dot(rd, sunDir);
+            // forward scattering (silver linings) mixed with some back scattering
+            float ph0 = mix(hg(cosT, 0.65), hg(cosT, -0.2), 0.35);
+            float ph1 = mix(hg(cosT, 0.65 * 0.6), hg(cosT, -0.2 * 0.6), 0.35);
+            float ph2 = mix(hg(cosT, 0.65 * 0.36), hg(cosT, -0.2 * 0.36), 0.35);
+
+            vec3 ambTop = skyZenith * 0.95 + skyHorizon * 0.08;
+            vec3 ambBot = skyZenith * 0.18 + vec3(0.01, 0.02, 0.04);
+
+            // dither against banding
+            float dither = fract(52.9829189 * fract(dot(fragCoord, vec2(0.06711056, 0.00583715))) + uTime * 7.3);
+            float t = tEnter + (0.035 + tEnter * 0.008) * dither;
+            float tFirst = -1.0;
+
+            for (int i = ZERO; i < MARCH_STEPS; i++) {
+                if (t > tExit || T < 0.015) break;
+                vec3 p = roC + rd * t;
+                float dt = 0.035 + t * 0.008;
+                bool lod = t < 85.0;  // skip the small puffs far away
+                float cov = coverage(p.xz, 3);
+                float sdf = cloudSDF(p, cov, lod);
+                // far from any cloud, jump ahead using the distance field
+                if (sdf > NOISE_AMP + 0.05) {
+                    t += max(dt, sdf - NOISE_AMP);
+                    continue;
+                }
+                float d = densityFromSDF(p, sdf, lod);
+
+                if (d > 0.002) {
+                    if (tFirst < 0.0) tFirst = t;
+                    float y01 = (p.y - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT);
+                    float od = lightMarch(p, cov) * EXTINCTION;
+
+                    // multiple scattering: weaker extinction and a flatter phase, added up
+                    float ms = exp(-od) * ph0
+                             + 0.45 * exp(-od * 0.25)   * ph1
+                             + 0.18 * exp(-od * 0.0625) * ph2;
+                    // powder effect: just inside the edges is a little darker
+                    float powder = 1.0 - exp(-d * EXTINCTION * 2.2);
+                    float shade = t < 60.0 ? whaleShadow(p - drift, -1) : 1.0;
+                    vec3 lit = sunCol * ms * 5.5 * mix(0.5, 1.0, powder) * shade;
+                    vec3 amb = mix(ambBot, ambTop, smoothstep(0.0, 1.0, y01)) * (0.55 + 0.45 * powder) * (0.7 + 0.3 * shade);
+
+                    vec3 S = lit + amb;
+                    float sigma = d * EXTINCTION;
+                    float Tr = exp(-sigma * dt);
+                    col += T * S * (1.0 - Tr);
+                    T *= Tr;
+                } else {
+                    dt *= 1.3;
+                }
+                t += dt;
+            }
+
+            // aerial perspective: distant clouds melt into the haze
+            float tf = tFirst < 0.0 ? tEnter : tFirst;
+            float fog = exp(-pow(tf / (MAX_DIST * 0.5), 2.0));
+            col = mix(haze * (1.0 - T), col, fog);
+            bg  = mix(haze, bg, fog);
+            // beyond the march the cloud sea itself becomes haze
+            if (tExit >= MAX_DIST) {
+                float farK = smoothstep(MAX_DIST * 0.55, MAX_DIST, tEnter);
+                bg = mix(bg, haze, farK);
+            }
+        } else {
+            bg = haze;
+        }
+    } else {
+        bg += stars(rd);
+        bg = cirrus(rd, bg);
+        bg = moon(rd, bg);
+        bg += sunDisc(rd);
+        // a faint haze just above the horizon too
+        bg = mix(bg, hazeColor(rd), exp(-rd.y * 40.0) * 0.6);
+    }
+
+    if (tW < 1e8) bg = whale;
+    col += T * bg;
+
+    // a soft glow around the sun over the whole picture
+    float sd = max(dot(rd, sunDir), 0.0);
+    col += sunCol * 0.025 * pow(sd, 12.0);
+
+    col = aces(col * uExposure);
+    col = pow(col, vec3(1.0 / 2.2));
+
+    // vignette
+    vec2 q = fragCoord / uRes;
+    col *= 0.75 + 0.25 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.2);
+    // very faint grain
+    col += (hash12(fragCoord + fract(uTime) * 100.0) - 0.5) / 255.0;
+
+    fragColor = vec4(col, 1.0);
+}
