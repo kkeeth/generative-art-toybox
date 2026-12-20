@@ -1,11 +1,11 @@
 // ---------------------------------------------------------------
 //  giants of the deep
 //
-//  Low-poly whales glide together through a calm, glowing blue sea: a
-//  blue whale, a slender fin whale with its pale right jaw, and a sperm
-//  whale with its great square head, followed by her calf. Light falls
-//  from the surface far above as soft shafts and drifts over their
-//  faceted backs, while glowing specks stream past.
+//  Whales glide together through a calm, glowing blue sea: a great blue
+//  whale, a slender fin whale with its pale right jaw and her calf, and a
+//  pale sperm whale with its great square head, followed by her calf.
+//  Light falls from the surface far above as soft shafts and now and
+//  then as bright beams, while glowing specks stream past.
 //
 //  Drag horizontally to look at them from another side.
 // ---------------------------------------------------------------
@@ -36,9 +36,7 @@
 #define HALF_L  3.0
 #define BODY_R  0.46
 #define SURFACE_Y 7.0
-#define NUM_WHALES 4
-#define RINGS 14.0     // rings along the body (fewer = chunkier facets)
-#define SIDES 10.0     // faces around the body
+#define NUM_WHALES 5
 
 #define BLUE  0
 #define FIN   1
@@ -59,8 +57,8 @@ const vec3 BLUE_BELLY  = vec3(0.600, 0.780, 0.920);
 const vec3 FIN_BACK    = vec3(0.140, 0.230, 0.420);
 const vec3 FIN_BELLY   = vec3(0.820, 0.900, 0.950);
 // sperm whale
-const vec3 SPERM_SKIN  = vec3(0.250, 0.290, 0.420);
-const vec3 SPERM_PALE  = vec3(0.700, 0.760, 0.860);
+const vec3 SPERM_SKIN  = vec3(0.640, 0.680, 0.740);  // light grey, almost white
+const vec3 SPERM_PALE  = vec3(0.900, 0.920, 0.950);
 
 // the whales, filled in once per pixel
 vec3  wPos[NUM_WHALES];
@@ -167,7 +165,9 @@ vec4 ring(float u) {
     vec2 r = radii(u);
     float top, bot;
     if (gKind == SPERM) {
-        top = 1.0 + 0.22 * exp(-pow((u - 0.62) / 0.06, 2.0));   // the hump
+        // the hump and a row of knuckles along the back
+        float knuckles = 0.05 * max(sin((u - 0.70) * 90.0), 0.0) * step(0.70, u) * step(u, 0.88);
+        top = 1.0 + 0.20 * exp(-pow((u - 0.62) / 0.04, 2.0)) + knuckles;
         bot = 1.0;
     } else {
         float hd = 1.0 - smoothstep(0.15, 0.45, u);
@@ -177,33 +177,26 @@ vec4 ring(float u) {
     return vec4(spineY(u), r.x * top, r.x * bot, r.y);
 }
 
-// angle around the body (0 at the side, PI/2 on the back) and the polygon "radius"
-float polyAngle(vec2 c, vec4 R) {
-    vec2 e = c / vec2(c.x > 0.0 ? R.y : R.z, R.w);
-    return atan(e.x, e.y);
-}
-float polyTube(vec2 c, vec4 R) {
-    float ry = c.x > 0.0 ? R.y : R.z;
-    vec2 e = c / vec2(ry, R.w);
-    float sector = TAU / SIDES;
-    float a2 = mod(atan(e.x, e.y), sector) - 0.5 * sector;   // a flat face on the back and belly
-    float k = length(e) * cos(a2) / cos(0.5 * sector);
+// distance to a smooth tube: an ellipse whose top and bottom halves can differ,
+// squared off into a rounded box for the sperm whale's head
+float tube(vec2 c, vec4 R, float u) {
+    float ry = mix(R.z, R.y, smoothstep(-0.5, 0.5, c.x / (0.5 * (R.y + R.z))));
+    vec2 e = abs(c / vec2(ry, R.w));
+    float pn = gKind == SPERM ? mix(3.0, 2.0, smoothstep(0.22, 0.40, u)) : 2.0;
+    float k = pow(pow(e.x, pn) + pow(e.y, pn), 1.0 / pn);
     return (k - 1.0) * min(ry, R.w);
 }
 
 float whale(vec3 q) {
     bool sperm = gKind == SPERM;
 
-    // body: a polygon tube. Its rings are spaced along the spine and joined by
-    // straight faces, which gives the faceted, low-poly look
+    // body: a smooth tube swept along the bending spine
     float s = HALF_L - q.x;
     float u = s / BODY_L;
     float uc = clamp(u, 0.0, 1.0);
-    float fu = uc * RINGS;
-    float u0 = min(floor(fu), RINGS - 1.0) / RINGS;
-    vec4 R = mix(ring(u0), ring(u0 + 1.0 / RINGS), fu - u0 * RINGS);
+    vec4 R = ring(uc);
     vec2 c = vec2(q.y - R.x, q.z);
-    float d = polyTube(c, R);
+    float d = tube(c, R, uc);
     if (s < 0.0) d = length(vec3(s, c));
     if (u > 1.0) d = max(d, (u - 1.0) * BODY_L);
 
@@ -396,15 +389,10 @@ vec3 skin(vec3 p, vec3 n, vec3 rd, int i) {
     float yn = c.x / (c.x > 0.0 ? R.y : R.z);   // -1 belly ... +1 back
     float side = step(0.0, q.z);                // 1 on the whale's right
 
-    // which facet we are on, for a gentle per-facet tint
-    float sector = TAU / SIDES;
-    vec2 facet = vec2(floor(u * RINGS), floor(mod(polyAngle(c, R), TAU) / sector));
-    float tint = hash12(facet + float(i) * 17.0 + side * 5.0) - 0.5;
-
     vec3 col;
     float ue, eyeY;
     if (gKind == SPERM) {
-        col = mix(SPERM_SKIN * 0.8, SPERM_SKIN * 1.2, smoothstep(0.35, 0.0, u));
+        col = mix(SPERM_SKIN * 0.88, SPERM_SKIN * 1.06, smoothstep(0.35, 0.0, u));
         // the pale mouth along the lower jaw
         float jaw = smoothstep(-0.70, -0.95, yn) * (1.0 - smoothstep(0.28, 0.33, u));
         col = mix(col, SPERM_PALE, jaw * 0.8);
@@ -422,7 +410,6 @@ vec3 skin(vec3 p, vec3 n, vec3 rd, int i) {
         ue = 0.195;
         eyeY = -0.30;
     }
-    col *= 1.0 + 0.07 * tint;
 
     // small eye
     vec4 re = ring(ue);
@@ -482,15 +469,16 @@ void setWhale(int i, int kind, float scale, vec3 cen, vec3 rad, float dir,
 
 void placeWhales() {
     float P = LOOP_SECONDS;
-    // the blue whale: the widest loop, through the middle
-    setWhale(0, BLUE, 1.0, vec3(0.5, 0.3, -4.5), vec3(7.0, 0.5, 5.2), 1.0, P, 0.0, 1.15);
-    // the fin whale: higher up, the other way round
-    setWhale(1, FIN, 0.92, vec3(-0.5, 2.3, -6.0), vec3(8.0, 0.8, 4.4), -1.0, P * 0.85, 2.2, 1.0);
-    // the sperm whale: down low
-    vec3 cen = vec3(0.0, -1.8, -3.5), rad = vec3(5.8, 0.4, 4.2);
-    setWhale(2, SPERM, 0.68, cen, rad, 1.0, P * 0.9, 3.6, 0.9);
-    // her calf follows close behind, a little above
-    setWhale(3, SPERM, 0.27, cen + vec3(0.0, 0.85, 0.0), rad + vec3(0.5, 0.0, 0.4), 1.0, P * 0.9, 3.6 - 0.26, 0.5);
+    // the blue whale: the biggest, on the widest loop through the middle
+    setWhale(0, BLUE, 1.15, vec3(0.5, 0.2, -4.5), vec3(7.0, 0.5, 5.2), 1.0, P, 0.0, 1.2);
+    // the fin whale and her calf, side by side, higher up and the other way round
+    vec3 cen = vec3(-0.5, 2.3, -5.5), rad = vec3(7.5, 0.7, 4.4);
+    setWhale(1, FIN, 0.82, cen, rad, -1.0, P * 0.85, 2.2, 1.0);
+    setWhale(2, FIN, 0.36, cen + vec3(0.0, 0.55, 0.0), rad + vec3(0.45, 0.0, 0.4), -1.0, P * 0.85, 2.2 - 0.10, 0.55);
+    // the sperm whale and her calf, down low
+    cen = vec3(0.0, -1.9, -3.5); rad = vec3(5.8, 0.4, 4.2);
+    setWhale(3, SPERM, 0.62, cen, rad, 1.0, P * 0.9, 3.6, 0.9);
+    setWhale(4, SPERM, 0.26, cen + vec3(0.0, 0.80, 0.0), rad + vec3(0.5, 0.0, 0.4), 1.0, P * 0.9, 3.6 - 0.24, 0.5);
 }
 
 // ---------------------------------------------------------------
