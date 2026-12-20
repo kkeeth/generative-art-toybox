@@ -291,7 +291,7 @@ class Mote {
     const far = 1 - ease(S * 0.25, S * 1.05, r); // 遠くへ行くほど霧のように薄れる
     const end = 1 - ease(0.85, 0.99, p);
     const depth = constrain(pow(s.f, 1.2), 0.55, 1.25); // 手前ほど少し明るく、奥ほど少し暗く
-    const a = 32 * this.bright * born * far * end * depth;
+    const a = 46 * this.bright * born * far * end * depth;
     if (a >= 0.5) {
       const t = ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
       g.stroke(lerp(WHITE[0], this.hue[0], t), lerp(WHITE[1], this.hue[1], t), lerp(WHITE[2], this.hue[2], t), a);
