@@ -1,12 +1,12 @@
 // ---------------------------------------------------------------
 //  whales above the clouds
 //
-//  High over a sea of clouds, whales swim through the open sky as if it
-//  were the ocean: a great blue whale, a slender fin whale, a humpback
-//  with her calf on long white flippers, a pale sperm whale that dives
-//  into the clouds and rises out again, a spotted whale shark skimming
-//  the cloud tops, and a colourful whale whose rainbow skin glows.
-//  The cloud sea drifts past beneath them and their shadows fall on it.
+//  The sea of clouds really is a sea: whales swim in it, their backs
+//  breaking the cloud tops like waves. A great blue whale, a slender fin
+//  whale, a humpback with her calf (she leaps clear of the clouds now and
+//  then), a pale sperm whale that dives deep and comes back up, a whale
+//  shark showing only its fins, and a colourful whale glowing through the
+//  mist.
 //
 //  Drag horizontally to look at them from another side.
 // ---------------------------------------------------------------
@@ -20,8 +20,9 @@
 #define LOOP_SECONDS    75.0  // time for a whale to swim once around its loop
 #define SPEED_CHANGE    0.45  // how much they speed up and glide (0 = steady)
 #define WHALE_SHADOWS   1.0   // shadows of the whales on the clouds (0 = none)
-const float uCoverage = 0.62; // cloud amount
-const float uSpeed    = 0.45; // how fast the cloud sea drifts past
+#define BREACH_EVERY    40.0  // roughly how often the humpback leaps out (seconds)
+const float uCoverage = 0.62; // amount of puffs rising above the cloud sea
+const float uSpeed    = 0.30; // how fast the cloud sea drifts past
 // ----------------------------------------------------------------
 
 // Loops start at ZERO (always 0, but unknown to the compiler) so they are not
@@ -47,10 +48,12 @@ vec3  skyZenith;
 vec3  skyHorizon;
 
 #define CLOUD_BOT   0.0
-#define CLOUD_TOP   4.0
+#define CLOUD_TOP   5.0
 #define OCEAN_Y   -14.0
 #define MAX_DIST  170.0
 #define EXTINCTION  3.2
+#define SEA_Y       2.85  // the level of the cloud sea the whales swim in
+#define PUFF_LIFT   1.1   // how far the heaped puffs rise above it
 
 // every whale is modelled at the same size (local space: x forward, snout at
 // +HALF_L) and then scaled; the species changes the proportions
@@ -217,12 +220,18 @@ float cloudSDF(vec3 p, float cov, bool lod) {
   float pBig = smoothstep(0.45, 0.9, cov) * 0.85;   // big masses only where dense
   float pMid = 0.18 + 0.75 * cov;
   float pSml = 0.32 + 0.6 * cov;                     // a few small puffs everywhere
+  vec3 p0 = p;
+  p.y -= PUFF_LIFT;                                  // the puffs heap up on top of the sea
   float d = puffLayer(p, 11.0, 1.7, pBig, vec2(0.40, 0.65), vec2(1.6, 2.7), vec2(0.6, 1.0), 2.4);
   d = smin(d, puffLayer(p, 4.6, 7.3, pMid, vec2(0.36, 0.60), vec2(0.9, 1.6), vec2(0.4, 1.3), 1.2), 1.2);
   if (lod) {
     d = smin(d, puffLayer(p, 2.3, 3.9, pSml, vec2(0.30, 0.52), vec2(0.45, 0.85), vec2(0.35, 1.9), 0.5), 0.5);
   }
-  return d;
+  // a deck underneath closes the gaps, so the clouds become one sea,
+  // rolling in long slow swells
+  float swell = 0.45 * (fbm2(p0.xz * 0.12 + vec2(uTime * 0.02, 0.0), 2) - 0.5)
+              + 0.12 * sin(p0.x * 0.35 + p0.z * 0.2 + uTime * 0.3);
+  return smin(d, p0.y - SEA_Y - swell, 0.6);
 }
 
 #define NOISE_AMP 0.55
@@ -822,16 +831,20 @@ float loopAngle(float t, float period, float offset) {
     return w * t + offset + SPEED_CHANGE * sin(w * 2.7 * t + offset * 3.1) / 2.7;
 }
 
-vec3 loopPos(vec3 cen, vec3 rad, float dir, float a) {
-    return cen + vec3(rad.x * cos(a), rad.y * sin(2.0 * a + cen.x), dir * rad.z * sin(a));
+// jump: how high it leaps clear of the clouds, once every 'leapAt' of the loop
+vec3 loopPos(vec3 cen, vec3 rad, float dir, float a, float jump, float leapAt) {
+    float l = mod(a - 1.3, leapAt) - 0.5 * leapAt;
+    float leap = jump * exp(-pow(l / 0.20, 2.0));
+    return cen + vec3(rad.x * cos(a), rad.y * sin(2.0 * a + cen.x) + leap, dir * rad.z * sin(a));
 }
 
 void setWhale(int i, int kind, float scale, vec3 cen, vec3 rad, float dir,
-              float period, float offset, float stroke) {
+              float period, float offset, float stroke, float jump) {
     float a = loopAngle(gT, period, offset);
-    vec3 p = loopPos(cen, rad, dir, a);
-    vec3 v = loopPos(cen, rad, dir, a + 0.02) - p;          // heading
-    vec3 v2 = loopPos(cen, rad, dir, a + 0.06) - loopPos(cen, rad, dir, a + 0.04);
+    float leapAt = TAU * BREACH_EVERY / period;
+    vec3 p = loopPos(cen, rad, dir, a, jump, leapAt);
+    vec3 v = loopPos(cen, rad, dir, a + 0.02, jump, leapAt) - p;          // heading
+    vec3 v2 = loopPos(cen, rad, dir, a + 0.06, jump, leapAt) - loopPos(cen, rad, dir, a + 0.04, jump, leapAt);
     float speed = 1.0 + SPEED_CHANGE * cos(TAU / period * 2.7 * gT + offset * 3.1);
 
     wKind[i] = kind;
@@ -850,22 +863,22 @@ void setWhale(int i, int kind, float scale, vec3 cen, vec3 rad, float dir,
 
 void placeWhales() {
     float P = LOOP_SECONDS;
-    // each keeps to its own height so they pass above and below each other
-    // (the cloud tops are at y = 4, the camera at y = 8)
+    // the cloud sea's surface is at about y = 2.4 (SEA_Y less the soft edge):
+    // most swim just under it with their backs breaking through
     // the blue whale: the biggest, on the widest loop through the middle
-    setWhale(0, BLUE, 1.15, vec3(0.5, 7.4, 0.0), vec3(7.0, 0.5, 5.2), 1.0, P, 0.0, 1.2);
-    // the fin whale: high up, the other way round
-    setWhale(1, FIN, 0.85, vec3(-0.5, 11.0, -2.0), vec3(8.0, 0.5, 4.4), -1.0, P * 0.85, 2.2, 1.0);
-    // the humpback and her calf, side by side, with their long white flippers
-    vec3 cen = vec3(1.0, 9.2, 0.7), rad = vec3(6.2, 0.4, 4.6);
-    setWhale(2, HUMP, 0.72, cen, rad, -1.0, P * 1.05, 4.4, 1.0);
-    setWhale(3, HUMP, 0.32, cen + vec3(0.0, 0.6, 0.0), rad + vec3(0.45, 0.0, 0.4), -1.0, P * 1.05, 4.4 - 0.10, 0.55);
-    // the colourful whale, a little below the blue whale
-    setWhale(4, AURORA, 0.60, vec3(2.0, 6.0, 1.5), vec3(5.0, 0.4, 3.6), 1.0, P * 0.8, 5.2, 0.8);
-    // the whale shark, slow and low, skimming the cloud tops
-    setWhale(5, SHARK, 0.55, vec3(-1.5, 5.0, -1.5), vec3(6.5, 0.5, 3.6), -1.0, P * 1.3, 1.0, 0.5);
-    // the sperm whale dives into the clouds and rises out of them again
-    setWhale(6, SPERM, 0.62, vec3(0.5, 4.6, -0.5), vec3(6.0, 1.5, 4.4), 1.0, P * 0.9, 3.6, 0.9);
+    setWhale(0, BLUE, 1.15, vec3(0.5, 2.45, 0.0), vec3(7.0, 0.40, 5.2), 1.0, P, 0.0, 1.2, 0.0);
+    // the fin whale, further out, the other way round
+    setWhale(1, FIN, 0.85, vec3(-0.5, 2.4, -2.5), vec3(8.0, 0.45, 4.4), -1.0, P * 0.85, 2.2, 1.0, 0.0);
+    // the humpback and her calf, side by side; now and then they leap clear
+    vec3 cen = vec3(1.0, 2.5, 0.7), rad = vec3(6.2, 0.4, 4.6);
+    setWhale(2, HUMP, 0.72, cen, rad, -1.0, P * 1.05, 4.4, 1.0, 3.2);
+    setWhale(3, HUMP, 0.32, cen + vec3(0.0, 0.3, 0.0), rad + vec3(0.45, 0.0, 0.4), -1.0, P * 1.05, 4.4 - 0.12, 0.55, 1.8);
+    // the colourful whale, glowing through the mist
+    setWhale(4, AURORA, 0.60, vec3(2.0, 2.55, 1.5), vec3(5.0, 0.40, 3.6), 1.0, P * 0.8, 5.2, 0.8, 0.0);
+    // the whale shark, only its fins and the top of its back showing
+    setWhale(5, SHARK, 0.55, vec3(-1.5, 2.35, -1.5), vec3(6.5, 0.12, 3.6), -1.0, P * 1.3, 1.0, 0.5, 0.0);
+    // the sperm whale dives deep and comes back up to breathe
+    setWhale(6, SPERM, 0.62, vec3(0.5, 1.6, -0.5), vec3(6.0, 1.7, 4.4), 1.0, P * 0.9, 3.6, 0.9, 0.0);
 }
 
 // how much sunlight reaches p past the whales above it (1 = none in the way):
@@ -900,11 +913,11 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
     vec2 uv = (2.0 * fragCoord - iResolution.xy) / iResolution.y;
 
-    // camera: just above the whales' heads, looking across the cloud sea
+    // camera: a little above the sea of clouds, looking down on the whales
     float yaw0 = (HOUR - 12.0) / 6.0 * 0.55 - 0.62;   // the sun off to the right
     float yaw = yaw0 + (iMouse.z > 0.0 ? (iMouse.x / iResolution.x - 0.5) * 2.4 : 0.0);
-    vec3 ta = vec3(0.3, 7.0, 0.0);
-    vec3 ro = ta - vec3(11.5 * sin(yaw), -1.0, 11.5 * cos(yaw));
+    vec3 ta = vec3(0.3, 2.6, 0.0);
+    vec3 ro = ta - vec3(12.0 * sin(yaw), -3.2, 12.0 * cos(yaw));
     vec3 fw = normalize(ta - ro);
     vec3 rt = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
     vec3 up = cross(fw, rt);
