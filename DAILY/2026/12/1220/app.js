@@ -279,14 +279,17 @@ class Mote {
     this.px = s.x;
     this.py = s.y;
     // 内側に寄りすぎないように（中心が白く飛ばないように）、軌道は外寄りに散らす
-    this.orbit = 0.4 + pow(random(), 0.6) * 0.9;
+    // 4 分の 1 ほどは内側を回る（重なって光が強くなる芯をつくる）。残りは外寄り
+    this.inner = random() < 0.18;
+    this.orbit = this.inner ? random(0.16, 0.45) : 0.4 + pow(random(), 0.6) * 0.9;
     this.speed = random(0.6, 1.25);
     this.age = 0;
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
     this.hue = hues[hues.length === 2 && d.x * axis.z - d.z * axis.x > 0 ? 1 : 0];
     // 自分の渦の軸：全体の軸から大きくずらす（球のまわりをいろいろな向きで回る）
     // どれか 1 本の輪に属する。ほんのわずかだけ揺らして、輪に厚みを持たせる
-    this.axis = p5.Vector.add(random(axes), p5.Vector.random3D().mult(0.06)).normalize();
+    // 内側の粒子は軸を少し大きめに揺らす（芯が十字の形に固まらず、やわらかく重なるように）
+    this.axis = p5.Vector.add(random(axes), p5.Vector.random3D().mult(this.inner ? 0.35 : 0.06)).normalize();
     this.tintDelay = random(0, 0.12);
     this.bright = random(0.5, 1);
     // ほどけるときにそれぞれが向かう方角（四方八方）
@@ -314,7 +317,7 @@ class Mote {
     const depth = constrain(pow(s.f, 1.2), 0.55, 1.25); // 手前ほど少し明るく、奥ほど少し暗く
     // 中心のそばは控えめに（はじめに真ん中が白く飛ばないように）
     const core = S * (0.03 + 0.23 * ease(0.05, 0.55, p));
-    const centerDim = 0.3 + 0.7 * ease(0, core * 0.9, r);
+    const centerDim = 0.6 + 0.4 * ease(0, core * 0.9, r);
     // 色に染まるほど暗く見えるので、そのぶん明るさを足して釣り合わせる
     const t = 0.85 * ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
     const a = 46 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t);
