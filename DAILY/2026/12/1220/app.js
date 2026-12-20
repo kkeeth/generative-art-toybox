@@ -31,6 +31,7 @@ const HUES = [
 let seed = 12345;
 let cycleSec;   // 生まれてからほどけるまでの秒数（シードごとに決まる）
 let axis;       // 渦の軸（3 次元、誕生ごとに傾きが変わる）
+let axes = [];  // 球をつくる輪の軸（数本。同じ軸の粒子は揃って回る）
 let hues;       // この誕生で光が染まっていく色（1〜2 色）
 let noiseOff;   // サイクルごとに場の模様を変える
 let cycle = 0;
@@ -55,6 +56,7 @@ function begin() {
   noiseSeed(seed);
   cycleSec = random(48, 64);
   axis = randomAxis();
+  axes = ringAxes();
   hues = pickHues();
   noiseOff = random(1000);
   cycle = 0;
@@ -118,6 +120,23 @@ function project(x, y, z) {
   return { x: width / 2 + x1 * f, y: height / 2 + y2 * f, f, ok };
 }
 
+// 球をつくる輪の軸：全体の軸のまわりに、等しい間隔で少しずつ傾けた数本
+function ringAxes() {
+  const k = floor(random(5, 8));
+  const tilt = random(0.55, 0.95);           // 全体の軸からの傾き
+  const ref = abs(axis.y) < 0.9 ? createVector(0, 1, 0) : createVector(1, 0, 0);
+  const u = p5.Vector.cross(axis, ref).normalize();
+  const w = p5.Vector.cross(axis, u).normalize();
+  const spin = random(TWO_PI);
+  const list = [];
+  for (let i = 0; i < k; i++) {
+    const a = spin + (TWO_PI * i) / k;
+    const side = p5.Vector.add(p5.Vector.mult(u, cos(a)), p5.Vector.mult(w, sin(a)));
+    list.push(p5.Vector.add(p5.Vector.mult(axis, cos(tilt)), side.mult(sin(tilt))).normalize());
+  }
+  return list;
+}
+
 // 1 色か 2 色を選ぶ
 function pickHues() {
   const a = floor(random(HUES.length));
@@ -145,6 +164,7 @@ function draw() {
     cycle++;
     noiseOff = random(1000);
     axis = randomAxis();
+    axes = ringAxes();
     hues = pickHues();
     particles = [];
   }
@@ -265,7 +285,8 @@ class Mote {
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
     this.hue = hues[hues.length === 2 && d.x * axis.z - d.z * axis.x > 0 ? 1 : 0];
     // 自分の渦の軸：全体の軸から大きくずらす（球のまわりをいろいろな向きで回る）
-    this.axis = p5.Vector.add(axis, p5.Vector.random3D().mult(1.8)).normalize();
+    // どれか 1 本の輪に属する。ほんのわずかだけ揺らして、輪に厚みを持たせる
+    this.axis = p5.Vector.add(random(axes), p5.Vector.random3D().mult(0.06)).normalize();
     this.tintDelay = random(0, 0.12);
     this.bright = random(0.5, 1);
     // ほどけるときにそれぞれが向かう方角（四方八方）
