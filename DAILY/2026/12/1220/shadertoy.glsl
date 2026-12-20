@@ -15,7 +15,7 @@
 // ---- Settings -------------------------------------------------
 #define HOUR            17.3  // time of day (6 = sunrise, 12 = noon, 18 = sunset)
 #define DAY_CYCLE       0.0   // hours that pass per minute (0 = the time stays put)
-#define MARCH_STEPS     180   // raymarch steps through the clouds; lower to ~120 if slow
+#define MARCH_STEPS     150   // raymarch steps through the clouds; lower to ~110 if slow
 #define STROKE_SECONDS  6.0   // one beat of the flukes at cruising speed (each whale varies)
 #define FLUKE_AMP       0.52  // how far the tails swing up and down
 #define LOOP_SECONDS    75.0  // time for a whale to swim once around its loop
@@ -226,6 +226,13 @@ float puffLayer(vec3 p, float cell, float seed, float prob,
 
 // Distance field of all puffs; lod = true includes the small ones
 float cloudSDF(vec3 p, float cov, bool lod) {
+  // a deck underneath closes the gaps, so the clouds become one sea,
+  // rolling in long slow swells
+  float swell = 0.45 * (fbm2(p.xz * 0.12 + vec2(uTime * 0.02, 0.0), 2) - 0.5)
+              + 0.12 * sin(p.x * 0.35 + p.z * 0.2 + uTime * 0.3);
+  float deck = p.y - SEA_Y - swell;
+  // deep inside the sea the cloud is solid anyway: skip the puffs (saves a lot)
+  if (deck < -1.2) return deck;
   float pBig = smoothstep(0.45, 0.9, cov) * 0.85;   // big masses only where dense
   float pMid = 0.18 + 0.75 * cov;
   float pSml = 0.32 + 0.6 * cov;                     // a few small puffs everywhere
@@ -236,11 +243,7 @@ float cloudSDF(vec3 p, float cov, bool lod) {
   if (lod) {
     d = smin(d, puffLayer(p, 2.3, 3.9, pSml, vec2(0.30, 0.52), vec2(0.45, 0.85), vec2(0.35, 1.9), 0.5), 0.5);
   }
-  // a deck underneath closes the gaps, so the clouds become one sea,
-  // rolling in long slow swells
-  float swell = 0.45 * (fbm2(p0.xz * 0.12 + vec2(uTime * 0.02, 0.0), 2) - 0.5)
-              + 0.12 * sin(p0.x * 0.35 + p0.z * 0.2 + uTime * 0.3);
-  d = smin(d, p0.y - SEA_Y - swell, 0.6);
+  d = smin(d, deck, 0.6);
   // spray: a column that shoots up, spreads and settles back into the sea
   for (int j = ZERO; j < 4; j++) {
     float age = sAge[j];
@@ -261,6 +264,8 @@ float cloudSDF(vec3 p, float cov, bool lod) {
 float densityFromSDF(vec3 p, float sdf, bool detail) {
   float y01 = (p.y - CLOUD_BOT) / (CLOUD_TOP - CLOUD_BOT);
   if (y01 < 0.0 || y01 > 1.0) return 0.0;
+  // so far inside that the noise cannot thin it: full density, no noise needed
+  if (sdf < -1.2) return smoothstep(0.0, 0.08, y01);
   vec3 drift = vec3(uTime * 0.02, -uTime * 0.03, 0.0);
   float n = fbm3(p * 0.34 + drift, detail ? 3 : 2);
   float d = -sdf + (n - 0.5) * 2.0 * NOISE_AMP;
@@ -283,13 +288,13 @@ float hg(float c, float g) {
 // Optical depth toward the light until leaving the cloud layer
 float lightMarch(vec3 p, float cov) {
   float od = 0.0;
-  float stepL = 0.14;
-  for (int i = 0; i < 6; i++) {
+  float stepL = 0.16;
+  for (int i = ZERO; i < 4; i++) {
     p += sunDir * stepL;
     if (p.y > CLOUD_TOP || p.y < CLOUD_BOT) break;
     float s = cloudSDF(p, cov, false);
     if (s < NOISE_AMP) od += densityFromSDF(p, s, false) * stepL;
-    stepL *= 1.55;
+    stepL *= 2.0;
   }
   return od;
 }
@@ -1056,7 +1061,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             vec2 h = map(ro + rd * tt);
             if (h.x < 0.001 * tt) { tW = tt; id = h.y; break; }
             tt += h.x * 0.7;
-            if (tt > 60.0) break;
+            if (tt > 45.0) break;
+            // deep in the cloud sea nothing can be seen any more
+            if (ro.y + rd.y * tt < SEA_Y - 1.4) break;
         }
     }
     vec3 whale = vec3(0.0);
@@ -1116,14 +1123,17 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
             // dither against banding
             float dither = fract(52.9829189 * fract(dot(fragCoord, vec2(0.06711056, 0.00583715))) + uTime * 7.3);
-            float t = tEnter + (0.035 + tEnter * 0.008) * dither;
+            float t = tEnter + (0.045 + tEnter * 0.010) * dither;
             float tFirst = -1.0;
+            // whale shadows, taken once where the ray meets the sea's level
+            float tS = (SEA_Y + 0.2 - ro.y) / rd.y;
+            float shade = tS < 60.0 ? whaleShadow(ro + rd * tS, -1) : 1.0;
 
             for (int i = ZERO; i < MARCH_STEPS; i++) {
-                if (t > tExit || T < 0.015) break;
+                if (t > tExit || T < 0.04) break;
                 vec3 p = roC + rd * t;
-                float dt = 0.035 + t * 0.008;
-                bool lod = t < 85.0;  // skip the small puffs far away
+                float dt = 0.045 + t * 0.010;
+                bool lod = t < 60.0;  // skip the small puffs far away
                 float cov = coverage(p.xz, 3);
                 float sdf = cloudSDF(p, cov, lod);
                 // far from any cloud, jump ahead using the distance field
@@ -1144,7 +1154,6 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
                              + 0.18 * exp(-od * 0.0625) * ph2;
                     // powder effect: just inside the edges is a little darker
                     float powder = 1.0 - exp(-d * EXTINCTION * 2.2);
-                    float shade = t < 60.0 ? whaleShadow(p - drift, -1) : 1.0;
                     vec3 lit = sunCol * ms * 5.5 * mix(0.5, 1.0, powder) * shade;
                     vec3 amb = mix(ambBot, ambTop, smoothstep(0.0, 1.0, y01)) * (0.55 + 0.45 * powder);
 
