@@ -187,7 +187,7 @@ function draw() {
 
 // はじまりの一点。生まれてすぐに強くなり、光が溜まるにつれて溶けていく
 function drawSpark(p, S) {
-  const birth = ease(0.0, 0.06, p) * (1 - ease(0.5, 0.82, p));
+  const birth = ease(0.0, 0.06, p) * (1 - ease(0.3, 0.6, p));
   if (birth <= 0.001) return;
   const r = S * (0.006 + 0.03 * ease(0.0, 0.3, p));
   const ctx = drawingContext;
@@ -217,7 +217,7 @@ function field(x, y, z, p, S, orbit, ax) {
   const tl = sqrt(tx * tx + ty * ty + tz * tz);
   if (tl > 0.08) { tx /= tl; ty /= tl; tz /= tl; }
 
-  const core = S * (0.02 + 0.15 * ease(0.05, 0.55, p)); // 光が溜まる半径は育っていく
+  const core = S * (0.03 + 0.23 * ease(0.05, 0.55, p)); // 光が溜まる半径は育っていく
   const target = core * orbit;
   const hold = 1 - ease(0.55, 0.85, p);                  // 引く力はやがてゆるむ
   const release = ease(0.6, 0.95, p);                    // 外へほどける力
@@ -258,7 +258,8 @@ class Mote {
     const s = project(this.x, this.y, this.z);
     this.px = s.x;
     this.py = s.y;
-    this.orbit = pow(random(), 0.9) * 1.25 + 0.01;
+    // 内側に寄りすぎないように（中心が白く飛ばないように）、軌道は外寄りに散らす
+    this.orbit = 0.4 + pow(random(), 0.6) * 0.9;
     this.speed = random(0.6, 1.25);
     this.age = 0;
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
@@ -286,7 +287,7 @@ class Mote {
   draw(g, p, S) {
     const s = project(this.x, this.y, this.z);
     const r = sqrt(this.x * this.x + this.y * this.y + this.z * this.z);
-    const born = constrain(this.age / 0.6, 0, 1);
+    const born = pow(constrain(this.age / 1.4, 0, 1), 2); // 生まれたては暗く、中心から離れながら灯る
     const far = 1 - ease(S * 0.25, S * 1.05, r); // 遠くへ行くほど霧のように薄れる
     const end = 1 - ease(0.85, 0.99, p);
     const depth = constrain(pow(s.f, 1.2), 0.55, 1.25); // 手前ほど少し明るく、奥ほど少し暗く
