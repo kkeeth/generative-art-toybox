@@ -16,7 +16,9 @@
 #define LOOP_SECONDS    75.0  // time for a whale to swim once around its loop
 #define SPEED_CHANGE    0.45  // how much they speed up and glide (0 = steady)
 #define DRIFT           0.12  // how fast the water itself drifts
-#define LIGHT_SHAFTS    1.0   // strength of the light columns (0 = none)
+#define LIGHT_SHAFTS    1.0   // strength of the faint light columns (0 = none)
+#define SUN_BEAMS       1.0   // bright beams from the surface that come and go (0 = none)
+#define BEAM_EVERY      14.0  // roughly how often a beam comes (seconds)
 #define CAUSTICS        1.0   // light ripples on the whales' backs (0 = none)
 #define SNOW            1.0   // marine snow amount (0 = none)
 // ----------------------------------------------------------------
@@ -35,8 +37,8 @@
 #define BODY_R  0.46
 #define SURFACE_Y 7.0
 #define NUM_WHALES 4
-#define RINGS 26.0     // rings along the body (fewer = chunkier facets)
-#define SIDES 12.0     // faces around the body
+#define RINGS 14.0     // rings along the body (fewer = chunkier facets)
+#define SIDES 10.0     // faces around the body
 
 #define BLUE  0
 #define FIN   1
@@ -327,6 +329,38 @@ float shafts(vec3 ro, vec3 rd, float tmax, float jitter) {
     return acc / float(N) * len / 22.0;
 }
 
+// Bright beams of sunlight that now and then reach down from the surface.
+// Each beam is a line along the light; we take the point of the view ray
+// closest to it, so a beam costs almost nothing.
+vec3 sunBeams(vec3 ro, vec3 rd, float tmax) {
+    vec3 D = -SUN;
+    vec3 acc = vec3(0.0);
+    for (int i = ZERO; i < 3; i++) {
+        float fi = float(i);
+        float period = BEAM_EVERY * (1.0 + 0.37 * fi);
+        float k = gT / period + fi * 0.61;
+        float cyc = floor(k), x = fract(k);
+        float fade = smoothstep(0.0, 0.3, x) * smoothstep(0.75, 0.45, x);
+        if (fade <= 0.0) continue;
+        // where it falls this time, drifting a little while it lasts
+        float h1 = hash12(vec2(cyc, fi * 7.1)), h2 = hash12(vec2(fi * 3.3, cyc + 1.7));
+        vec3 P0 = vec3(mix(-8.0, 8.0, h1) + (x - 0.4) * 1.5, SURFACE_Y, mix(-11.0, -1.0, h2));
+        vec3 w0 = ro - P0;
+        float b = dot(rd, D), d = dot(rd, w0), e = dot(D, w0);
+        float den = max(1.0 - b * b, 1e-4);
+        float s = (b * e - d) / den;           // along the view ray
+        float a = (e - b * d) / den;           // down the beam
+        if (s < 0.0 || s > tmax || a < 0.0) continue;
+        float dist = length(ro + rd * s - (P0 + D * a));
+        float width = 0.18 + 0.05 * a;         // it spreads as it sinks
+        float core = exp(-pow(dist / width, 2.0));
+        float halo = exp(-pow(dist / (width * 4.0), 2.0)) * 0.25;
+        float shimmer = 0.75 + 0.25 * sin(a * 1.3 - gT * 1.4 + fi * 2.0);
+        acc += SUNCOL * (core + halo) * fade * shimmer * exp(-a * 0.09) * smoothstep(0.0, 3.0, a);
+    }
+    return acc;
+}
+
 // drifting specks at several depths in front of the camera
 vec3 marineSnow(vec2 uv, float hitT) {
     vec3 col = vec3(0.0);
@@ -388,7 +422,7 @@ vec3 skin(vec3 p, vec3 n, vec3 rd, int i) {
         ue = 0.195;
         eyeY = -0.30;
     }
-    col *= 1.0 + 0.16 * tint;
+    col *= 1.0 + 0.07 * tint;
 
     // small eye
     vec4 re = ring(ue);
@@ -501,6 +535,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     // light columns hanging in the water, cut off by the whales
     float jit = hash12(fragCoord + fract(gT) * 37.0);
     col += SUNCOL * 0.09 * LIGHT_SHAFTS * shafts(ro, rd, t, jit);
+
+    col += sunBeams(ro, rd, t) * 0.22 * SUN_BEAMS;
 
     col += marineSnow(uv, t) * SNOW;
 
