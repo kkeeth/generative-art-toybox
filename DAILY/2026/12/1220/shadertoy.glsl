@@ -4,7 +4,7 @@
 //  The sea of clouds really is a sea: whales swim in it, their backs
 //  breaking the cloud tops like waves. A great blue whale, a slender fin
 //  whale, a humpback with her calf (now and then she bursts out of the
-//  clouds, twists in the air and falls back on her back in a plume of
+//  clouds belly up, flippers spread, and falls back on her back in a plume of
 //  cloud spray), a pale sperm whale that dives deep and comes back up, a whale
 //  shark showing only its fins, and a colourful whale glowing through the
 //  mist.
@@ -949,13 +949,17 @@ void setWhale(int i, int kind, float scale, vec3 cen, vec3 rad, float dir,
 
     if (jump > 0.0) {
         // in the air the body no longer follows its path: it stays pointing up,
-        // lowering slowly, and twists over so it falls back on its back
+        // lowering slowly, and falls back on its back
         float air = smoothstep(-0.3, 0.3, tau) * (1.0 - smoothstep(T - 0.2, T + 1.2, tau));
         float sAir = clamp(tau / T, 0.0, 1.0);
         pitch = mix(pitch, mix(1.15, 0.30, sAir * sAir), air);
+        // it starts to turn while still rushing up through the clouds, so it comes
+        // out already belly up (white throat and flippers toward us), then rolls
+        // back the right way under the clouds
         roll = roll * (1.0 - air)
-             + PI * 0.92 * smoothstep(0.10 * T, 0.95 * T, tau)       // belly to the sky
-             + PI * 1.08 * smoothstep(T + 0.4, T + 5.0, tau);        // right way up again under the clouds
+             - PI * 0.80 * smoothstep(-1.6, 0.0, tau)                // turning on the way up
+             - PI * 0.15 * smoothstep(0.0, 0.9 * T, tau)             // belly to the sky
+             - PI * 1.05 * smoothstep(T + 0.4, T + 5.0, tau);        // right way up again
         amp *= 1.0 - 0.85 * air;                                    // no beating in the air
         // spray where it left the clouds and, bigger, where it fell back
         // (fixed in the clouds' frame, so it drifts away with them)
