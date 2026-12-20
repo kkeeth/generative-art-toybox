@@ -3,6 +3,7 @@
 //  暗闇の真ん中に、光の点がひとつだけある。
 //  そこから粒子がこぼれ出し、渦を巻くベクトル場に捕まって、
 //  まわりを回りながら光を溜めていく。
+//  見ている視点は、ゆっくりとそのまわりを回っている。
 //  白かった光は、時間が経つにつれて 1〜2 色に染まっていく。
 //  やがて場の引く力がゆるみ、渦は外へほどけ、光は糸になって散っていく。
 //  暗闇に戻ったら、また別の点から生まれる。
@@ -16,7 +17,7 @@
 
 // ---- 固定 -------------------------------------------------------
 const MAX_PARTICLES = 4200; // 同時にいられる粒子の数
-const TRAIL_FADE = 16;      // 軌跡が闇に戻る速さ（小さいほど長く残る）
+const TRAIL_FADE = 10;      // 軌跡が闇に戻る速さ（小さいほど長く残る）
 const WHITE = [255, 250, 244];
 const HUES = [
   [255, 70, 60],   // 紅
@@ -30,7 +31,7 @@ const HUES = [
 
 let seed = 12345;
 let cycleSec;   // 生まれてからほどけるまでの秒数（シードごとに決まる）
-let swirlDir;   // 渦の向き
+let axis;       // 渦の軸（3 次元、誕生ごとに傾きが変わる）
 let hues;       // この誕生で光が染まっていく色（1〜2 色）
 let noiseOff;   // サイクルごとに場の模様を変える
 let cycle = 0;
@@ -53,7 +54,7 @@ function begin() {
   randomSeed(seed);
   noiseSeed(seed);
   cycleSec = random(20, 26);
-  swirlDir = random() < 0.5 ? -1 : 1;
+  axis = randomAxis();
   hues = pickHues();
   noiseOff = random(1000);
   cycle = 0;
@@ -63,6 +64,28 @@ function begin() {
   trail = createGraphics(width, height);
   trail.pixelDensity(1);
   trail.background(0);
+}
+
+// 渦の軸：画面に対して少し傾いた向き
+function randomAxis() {
+  const v = createVector(random(-0.6, 0.6), random(-1, -0.4) * (random() < 0.5 ? 1 : -1), random(-0.6, 0.6));
+  return v.normalize();
+}
+
+// 視点：ゆっくり水平に回り、少し上から見下ろす
+function project(x, y, z) {
+  const S = min(width, height);
+  const yaw = simTime * 0.11;
+  const pitch = 0.38;
+  const cy = cos(yaw), sy = sin(yaw);
+  const x1 = x * cy - z * sy;
+  const z1 = x * sy + z * cy;
+  const cp = cos(pitch), sp = sin(pitch);
+  const y2 = y * cp - z1 * sp;
+  const z2 = y * sp + z1 * cp;
+  const camD = S * 1.5;
+  const f = camD / max(camD * 0.2, camD + z2);
+  return { x: width / 2 + x1 * f, y: height / 2 + y2 * f, f };
 }
 
 // 1 色か 2 色を選ぶ
@@ -91,7 +114,7 @@ function draw() {
     // 闇に戻ったら、場の模様と渦の向きを変えて、もう一度生まれる
     cycle++;
     noiseOff = random(1000);
-    swirlDir = random() < 0.5 ? -1 : 1;
+    axis = randomAxis();
     hues = pickHues();
     particles = [];
   }
@@ -129,93 +152,101 @@ function drawSpark(p, S) {
   const r = S * (0.006 + 0.03 * ease(0.0, 0.3, p));
   const ctx = drawingContext;
   blendMode(ADD);
-  const g = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, r * 6);
+  const g = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, r * 3.5);
   g.addColorStop(0, `rgba(255,252,246,${min(1, 1.6 * birth)})`);
   g.addColorStop(0.2, `rgba(255,248,238,${min(1, 1.1 * birth)})`);
   g.addColorStop(0.45, `rgba(255,246,236,${0.35 * birth})`);
   g.addColorStop(1, 'rgba(255,245,235,0)');
   ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.arc(width / 2, height / 2, r * 6, 0, TWO_PI);
+  ctx.arc(width / 2, height / 2, r * 3.5, 0, TWO_PI);
   ctx.fill();
   blendMode(BLEND);
 }
 
-// ベクトル場：中心へ引く力＋渦＋ゆらぎ＋外へほどく力
-function field(x, y, p, S, orbit) {
-  const dx = x - width / 2;
-  const dy = y - height / 2;
-  const r = max(1, sqrt(dx * dx + dy * dy));
-  const ux = dx / r;
-  const uy = dy / r;
-  const tx = -uy * swirlDir;
-  const ty = ux * swirlDir;
+// ベクトル場（3 次元）：中心へ引く力＋渦＋ゆらぎ＋外へほどく力
+function field(x, y, z, p, S, orbit) {
+  const r = max(1, sqrt(x * x + y * y + z * z));
+  const ux = x / r, uy = y / r, uz = z / r;
+  // 渦：軸 × 中心からの向き
+  let tx = axis.y * uz - axis.z * uy;
+  let ty = axis.z * ux - axis.x * uz;
+  let tz = axis.x * uy - axis.y * ux;
+  // 軸の近くでも回る速さが揃うように、向きだけを使う
+  const tl = sqrt(tx * tx + ty * ty + tz * tz);
+  if (tl > 0.08) { tx /= tl; ty /= tl; tz /= tl; }
 
   const core = S * (0.02 + 0.15 * ease(0.05, 0.55, p)); // 光が溜まる半径は育っていく
   const target = core * orbit;
   const hold = 1 - ease(0.55, 0.85, p);                  // 引く力はやがてゆるむ
   const release = ease(0.6, 0.95, p);                    // 外へほどける力
 
-  // 自分の軌道半径へ戻ろうとするばね
   const spring = ((target - r) / S) * 9 * hold;
-  // 内側ほど速く回る渦
   const swirl = (0.35 + 0.65 * sqrt(core / (r + core * 0.25))) * (0.55 + 0.45 * hold);
-  // ゆらぎ：ほどけるにつれて強くなる
-  const a = noise(x * 0.004 + noiseOff, y * 0.004, simTime * 0.08 + cycle) * TWO_PI * 2.2;
-  const turb = 0.12 + 0.75 * release;
+  // ゆらぎ：3 次元の向きを noise から決める。ほどけるにつれて強くなる
+  const n1 = noise(x * 0.004 + noiseOff, y * 0.004, z * 0.004 + simTime * 0.08 + cycle);
+  const n2 = noise(x * 0.004 + noiseOff + 50, y * 0.004 + 50, z * 0.004 + simTime * 0.08 + cycle);
+  const th = n1 * TWO_PI * 2.2;
+  const ph = n2 * PI * 1.6;
+  // 中心のすぐそばではゆらぎを弱める（生まれたての粒子が同じ向きに噴き出さないように）
+  const turb = (0.12 + 0.75 * release) * ease(0, core * 0.8, r);
   const out = release * (0.25 + 1.4 * (r / S));
 
+  const k = S * 0.12;
   return {
-    x: (ux * (spring + out) + tx * swirl + cos(a) * turb) * S * 0.12,
-    y: (uy * (spring + out) + ty * swirl + sin(a) * turb) * S * 0.12,
+    x: (ux * (spring + out) + tx * swirl + sin(ph) * cos(th) * turb) * k,
+    y: (uy * (spring + out) + ty * swirl + cos(ph) * turb) * k,
+    z: (uz * (spring + out) + tz * swirl + sin(ph) * sin(th) * turb) * k,
   };
 }
 
 class Mote {
   constructor(p, S) {
-    const a = random(TWO_PI);
+    // 中心のごく近く、あらゆる向きから生まれる
+    const d = p5.Vector.random3D();
     const r0 = abs(randomGaussian(0, S * 0.004));
-    this.x = width / 2 + cos(a) * r0;
-    this.y = height / 2 + sin(a) * r0;
-    this.px = this.x;
-    this.py = this.y;
-    // それぞれが自分の軌道を持つ（内側に多く、ときどき外側）
+    this.x = d.x * r0;
+    this.y = d.y * r0;
+    this.z = d.z * r0;
+    const s = project(this.x, this.y, this.z);
+    this.px = s.x;
+    this.py = s.y;
     this.orbit = pow(random(), 0.9) * 1.25 + 0.01;
     this.speed = random(0.6, 1.25);
     this.age = 0;
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
-    this.hue = hues[hues.length === 2 && sin(a * 2 + noiseOff) > 0 ? 1 : 0];
-    this.tintDelay = random(0, 0.12); // 染まり始めを少しずつずらす
+    this.hue = hues[hues.length === 2 && d.x * axis.z - d.z * axis.x > 0 ? 1 : 0];
+    this.tintDelay = random(0, 0.12);
     this.bright = random(0.5, 1);
     this.dead = false;
   }
 
   step(dt, p, S) {
-    const v = field(this.x, this.y, p, S, this.orbit);
-    this.px = this.x;
-    this.py = this.y;
+    const v = field(this.x, this.y, this.z, p, S, this.orbit);
     this.x += v.x * dt * this.speed;
     this.y += v.y * dt * this.speed;
+    this.z += v.z * dt * this.speed;
     this.age += dt;
-    const r = dist(this.x, this.y, width / 2, height / 2);
+    const r = sqrt(this.x * this.x + this.y * this.y + this.z * this.z);
     if (r > S * 0.75 || (p > 0.97 && random() < 0.2)) this.dead = true;
   }
 
   draw(g, p, S) {
-    const r = dist(this.x, this.y, width / 2, height / 2);
+    const s = project(this.x, this.y, this.z);
+    const r = sqrt(this.x * this.x + this.y * this.y + this.z * this.z);
     const born = constrain(this.age / 0.6, 0, 1);
     const far = 1 - ease(S * 0.25, S * 0.7, r);
     const end = 1 - ease(0.85, 0.99, p);
-    const a = 32 * this.bright * born * far * end;
-    if (a < 0.5) return;
-    // 時間が経つほど、白から 1〜2 色へ染まっていく
-    const t = ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
-    const cr = lerp(WHITE[0], this.hue[0], t);
-    const cg = lerp(WHITE[1], this.hue[1], t);
-    const cb = lerp(WHITE[2], this.hue[2], t);
-    g.stroke(cr, cg, cb, a);
-    g.strokeWeight(1 + 0.4 * t);
-    g.line(this.px, this.py, this.x, this.y);
+    const depth = constrain(pow(s.f, 1.2), 0.55, 1.25); // 手前ほど少し明るく、奥ほど少し暗く
+    const a = 32 * this.bright * born * far * end * depth;
+    if (a >= 0.5) {
+      const t = ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
+      g.stroke(lerp(WHITE[0], this.hue[0], t), lerp(WHITE[1], this.hue[1], t), lerp(WHITE[2], this.hue[2], t), a);
+      g.strokeWeight((1 + 0.4 * t) * constrain(s.f, 0.6, 1.6));
+      g.line(this.px, this.py, s.x, s.y);
+    }
+    this.px = s.x;
+    this.py = s.y;
   }
 }
 
