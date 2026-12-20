@@ -21,12 +21,10 @@ const MAX_PARTICLES = 4200; // 同時にいられる粒子の数
 const TRAIL_FADE = 10;      // 軌跡が闇に戻る速さ（小さいほど長く残る）
 const WHITE = [255, 250, 244];
 const HUES = [
-  [255, 70, 60],   // 紅
-  [255, 150, 30],  // 橙
-  [40, 150, 255],  // 空
-  [140, 80, 255],  // 菫
-  [70, 230, 110],  // 若葉
-  [255, 60, 160],  // 桃
+  [235, 60, 205],  // 赤紫
+  [255, 80, 170],  // 牡丹
+  [180, 70, 255],  // 紫
+  [130, 90, 255],  // 菫
 ];
 // ----------------------------------------------------------------
 
@@ -157,6 +155,12 @@ function draw() {
   trail.noStroke();
   trail.fill(0, TRAIL_FADE);
   trail.rect(0, 0, width, height);
+  // 半透明の黒を重ねるだけだと、濃いグレーの名残りがいつまでも消えない。
+  // 毎フレーム少しずつ引き算して、名残りも時間とともに闇へ戻す
+  trail.blendMode(DIFFERENCE);
+  trail.fill(1);
+  trail.rect(0, 0, width, height);
+  trail.blendMode(BLEND);
 
   // 生まれる量：はじめは点だけ、やがて溢れ、ほどけるころには止まる
   const emit = ease(0.04, 0.45, p) * (1 - ease(0.62, 0.8, p));
@@ -201,13 +205,14 @@ function drawSpark(p, S) {
 }
 
 // ベクトル場（3 次元）：中心へ引く力＋渦＋ゆらぎ＋外へほどく力
-function field(x, y, z, p, S, orbit) {
+function field(x, y, z, p, S, orbit, ax) {
   const r = max(1, sqrt(x * x + y * y + z * z));
   const ux = x / r, uy = y / r, uz = z / r;
   // 渦：軸 × 中心からの向き
-  let tx = axis.y * uz - axis.z * uy;
-  let ty = axis.z * ux - axis.x * uz;
-  let tz = axis.x * uy - axis.y * ux;
+  // 渦：粒子ごとの軸 × 中心からの向き（軸がばらけるほど、光は円盤ではなく球に近づく）
+  let tx = ax.y * uz - ax.z * uy;
+  let ty = ax.z * ux - ax.x * uz;
+  let tz = ax.x * uy - ax.y * ux;
   // 軸の近くでも回る速さが揃うように、向きだけを使う
   const tl = sqrt(tx * tx + ty * ty + tz * tz);
   if (tl > 0.08) { tx /= tl; ty /= tl; tz /= tl; }
@@ -258,6 +263,8 @@ class Mote {
     this.age = 0;
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
     this.hue = hues[hues.length === 2 && d.x * axis.z - d.z * axis.x > 0 ? 1 : 0];
+    // 自分の渦の軸：全体の軸から大きくずらす（球のまわりをいろいろな向きで回る）
+    this.axis = p5.Vector.add(axis, p5.Vector.random3D().mult(1.8)).normalize();
     this.tintDelay = random(0, 0.12);
     this.bright = random(0.5, 1);
     // ほどけるときにそれぞれが向かう方角（四方八方）
@@ -266,7 +273,7 @@ class Mote {
   }
 
   step(dt, p, S) {
-    const v = field(this.x, this.y, this.z, p, S, this.orbit);
+    const v = field(this.x, this.y, this.z, p, S, this.orbit, this.axis);
     const rel = ease(0.62, 0.95, p) * S * 0.09;
     this.x += (v.x + this.scatter.x * rel) * dt * this.speed;
     this.y += (v.y + this.scatter.y * rel) * dt * this.speed;
