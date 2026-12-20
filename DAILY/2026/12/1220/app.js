@@ -183,7 +183,7 @@ function draw() {
   trail.blendMode(BLEND);
 
   // 生まれる量：はじめは点だけ、やがて溢れ、ほどけるころには止まる
-  const emit = ease(0.04, 0.45, p) * (1 - ease(0.62, 0.8, p));
+  const emit = ease(0.04, 0.45, p) * (1 - ease(0.55, 0.72, p));
   const n = floor(emit * 70);
   for (let i = 0; i < n && particles.length < MAX_PARTICLES; i++) particles.push(new Mote(p, S));
 
@@ -207,7 +207,7 @@ function draw() {
 
 // はじまりの一点。生まれてすぐに強くなり、光が溜まるにつれて溶けていく
 function drawSpark(p, S) {
-  const birth = ease(0.0, 0.06, p) * (1 - ease(0.3, 0.6, p));
+  const birth = ease(0.0, 0.06, p) * (1 - ease(0.12, 0.35, p)); // 粒子が溜まりはじめたら、はじまりの点は早めに溶ける
   if (birth <= 0.001) return;
   const r = S * (0.006 + 0.03 * ease(0.0, 0.3, p));
   const ctx = drawingContext;
@@ -239,8 +239,8 @@ function field(x, y, z, p, S, orbit, ax) {
 
   const core = S * (0.03 + 0.23 * ease(0.05, 0.55, p)); // 光が溜まる半径は育っていく
   const target = core * orbit;
-  const hold = 1 - ease(0.55, 0.85, p);                  // 引く力はやがてゆるむ
-  const release = ease(0.6, 0.95, p);                    // 外へほどける力
+  const hold = 1 - ease(0.5, 0.75, p);                   // 引く力はやがてゆるむ
+  const release = ease(0.55, 0.85, p);                   // 外へほどける力
 
   const spring = ((target - r) / S) * 9 * hold;
   const swirl = (0.35 + 0.65 * sqrt(core / (r + core * 0.25))) * (0.55 + 0.45 * hold);
@@ -296,7 +296,7 @@ class Mote {
 
   step(dt, p, S) {
     const v = field(this.x, this.y, this.z, p, S, this.orbit, this.axis);
-    const rel = ease(0.62, 0.95, p) * S * 0.09;
+    const rel = ease(0.55, 0.85, p) * S * 0.09;
     this.x += (v.x + this.scatter.x * rel) * dt * this.speed;
     this.y += (v.y + this.scatter.y * rel) * dt * this.speed;
     this.z += (v.z + this.scatter.z * rel) * dt * this.speed;
@@ -312,9 +312,13 @@ class Mote {
     const far = 1 - ease(S * 0.25, S * 1.05, r); // 遠くへ行くほど霧のように薄れる
     const end = 1 - ease(0.85, 0.99, p);
     const depth = constrain(pow(s.f, 1.2), 0.55, 1.25); // 手前ほど少し明るく、奥ほど少し暗く
-    const a = 46 * this.bright * born * far * end * depth;
+    // 中心のそばは控えめに（はじめに真ん中が白く飛ばないように）
+    const core = S * (0.03 + 0.23 * ease(0.05, 0.55, p));
+    const centerDim = 0.3 + 0.7 * ease(0, core * 0.9, r);
+    // 色に染まるほど暗く見えるので、そのぶん明るさを足して釣り合わせる
+    const t = 0.85 * ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
+    const a = 46 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t);
     if (a >= 0.5) {
-      const t = ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
       g.stroke(lerp(WHITE[0], this.hue[0], t), lerp(WHITE[1], this.hue[1], t), lerp(WHITE[2], this.hue[2], t), a);
       g.strokeWeight((1 + 0.4 * t) * constrain(s.f, 0.6, 1.6));
       g.line(this.px, this.py, s.x, s.y);
