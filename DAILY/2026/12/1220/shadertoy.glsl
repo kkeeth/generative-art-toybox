@@ -3,11 +3,11 @@
 //
 //  The sea of clouds really is a sea: whales swim in it, their backs
 //  breaking the cloud tops like waves. A great blue whale, a rotund black
-//  right whale crusted with pale callosities, a humpback with her calf (now and then she bursts out of the
-//  clouds belly up, flippers spread, and falls back on her back in a plume of
-//  cloud spray), a pale sperm whale that dives deep and comes back up, a whale
-//  shark showing only its fins, and a colourful whale glowing through the
-//  mist.
+//  right whale crusted with pale callosities, a humpback with her calf (now
+//  and then she bursts out of the clouds belly up, flippers spread, and falls
+//  back on her back in a plume of cloud spray), a pale sperm whale that dives
+//  deep and comes back up, a mottled grey whale with a knuckled back, and a
+//  small, quick minke whale with white bands on its flippers.
 //
 //  Drag horizontally to look at them from another side.
 // ---------------------------------------------------------------
@@ -71,6 +71,8 @@ vec3  skyHorizon;
 #define SHARK 4
 #define AURORA 5
 #define RIGHT 6
+#define GRAY  7
+#define MINKE 8
 
 // blue whale
 const vec3 BLUE_BACK   = vec3(0.120, 0.250, 0.480);
@@ -81,6 +83,13 @@ const vec3 FIN_BELLY   = vec3(0.780, 0.820, 0.860);
 // right whale: black all over, pale crusts (callosities) on the head
 const vec3 RIGHT_SKIN   = vec3(0.030, 0.032, 0.040);
 const vec3 RIGHT_CALLUS = vec3(0.780, 0.760, 0.700);
+// grey whale: mottled grey, pale scars and clumps of barnacles
+const vec3 GRAY_SKIN    = vec3(0.200, 0.210, 0.225);
+const vec3 GRAY_PALE    = vec3(0.560, 0.570, 0.580);
+const vec3 BARNACLE     = vec3(0.800, 0.740, 0.640);
+// minke whale: dark back, white belly, a white band on each flipper
+const vec3 MINKE_BACK   = vec3(0.090, 0.100, 0.120);
+const vec3 MINKE_BELLY  = vec3(0.820, 0.830, 0.850);
 // sperm whale
 const vec3 SPERM_SKIN  = vec3(0.600, 0.620, 0.660);  // light grey, almost white
 const vec3 SPERM_PALE  = vec3(0.860, 0.870, 0.890);
@@ -547,6 +556,14 @@ vec2 radii(float u) {
         float r = BODY_R * front * back + 0.002;
         ry = r * mix(0.62, 1.0, smoothstep(0.0, 0.35, u));
         rz = r * mix(1.25, 1.0, smoothstep(0.0, 0.40, u)) * mix(1.0, 0.85, smoothstep(0.70, 0.95, u));
+    } else if (gKind == GRAY) {
+        // a sturdy body behind a narrow, gently arched head
+        float f = min(u / 0.22, 1.0);
+        float front = pow(f * (2.0 - f), 0.62);
+        float back = mix(1.0, 0.08, pow(smoothstep(0.45, 1.0, u), 0.8));
+        float r = BODY_R * 1.08 * front * back + 0.002;
+        ry = r * mix(0.85, 1.0, smoothstep(0.05, 0.30, u)) * mix(1.0, 1.4, smoothstep(0.70, 0.95, u));
+        rz = r * mix(0.80, 1.0, smoothstep(0.05, 0.32, u)) * mix(1.0, 0.5, smoothstep(0.70, 0.95, u));
     } else if (gKind == RIGHT) {
         // a rotund barrel with a huge head, a quarter of its length
         float f = min(u / 0.26, 1.0);
@@ -561,13 +578,14 @@ vec2 radii(float u) {
         float fin = gKind == FIN ? 1.0 : 0.0;
         float hump = gKind == HUMP ? 1.0 : 0.0;
         float aur = gKind == AURORA ? 1.0 : 0.0;
-        float f = min(u / (0.30 - 0.02 * fin - 0.04 * hump - 0.08 * aur), 1.0);
-        float front = pow(f * (2.0 - f), 0.75 + 0.15 * fin - 0.10 * hump - 0.20 * aur);
+        float mk = gKind == MINKE ? 1.0 : 0.0;     // minke: a sharp, pointed snout
+        float f = min(u / (0.30 - 0.02 * fin - 0.04 * hump - 0.08 * aur - 0.03 * mk), 1.0);
+        float front = pow(f * (2.0 - f), 0.75 + 0.15 * fin - 0.10 * hump - 0.20 * aur + 0.15 * mk);
         float back = mix(1.0, 0.07, pow(smoothstep(0.40 - 0.04 * hump - 0.05 * aur, 1.0, u), 0.8));
-        float r = BODY_R * (1.0 - 0.14 * fin + 0.15 * hump + 0.06 * aur) * front * back + 0.002;
+        float r = BODY_R * (1.0 - 0.14 * fin + 0.15 * hump + 0.06 * aur - 0.04 * mk) * front * back + 0.002;
         // flat, U-shaped head; the tail stock is tall and narrow
         ry = r * mix(0.78, 1.0, smoothstep(0.05, 0.35, u)) * mix(1.0, 1.5, smoothstep(0.68, 0.95, u));
-        rz = r * mix(mix(1.20, 1.05, fin), 1.0, smoothstep(0.08, 0.40, u)) * mix(1.0, 0.5, smoothstep(0.68, 0.95, u));
+        rz = r * mix(mix(mix(1.20, 1.05, fin), 0.80, mk), 1.0, smoothstep(0.08, 0.40, u)) * mix(1.0, 0.5, smoothstep(0.68, 0.95, u));
     }
     return vec2(ry, rz);
 }
@@ -591,6 +609,14 @@ vec4 ring(float u) {
         top = 1.0 + 0.20 * exp(-pow((u - 0.62) / 0.04, 2.0)) + knuckles;
     } else if (gKind == SHARK) {
         top = 1.0 + 0.05 * smoothstep(0.1, 0.4, u);       // a ridged back
+    } else if (gKind == GRAY) {
+        // no dorsal fin: a low hump, then a row of knuckles down to the tail
+        float hd = 1.0 - smoothstep(0.10, 0.30, u);
+        top = 1.0 - 0.18 * hd + 0.10 * exp(-pow((u - 0.62) / 0.03, 2.0))
+            + 0.06 * max(sin((u - 0.66) * 85.0), 0.0) * step(0.66, u) * step(u, 0.88);
+        bot = 1.0 + 0.10 * hd;
+        float arch = 0.06 * pow(max(1.0 - u / 0.20, 0.0), 2.0);
+        return vec4(spineY(u) - arch, r.x * top, r.x * bot, r.y);
     } else if (gKind == RIGHT) {
         // a narrow, arched upper jaw over great bowed lower lips; the snout bends down
         float hd = 1.0 - smoothstep(0.08, 0.30, u);
@@ -687,13 +713,14 @@ float creature(vec3 q) {
 
     // dorsal fins: tiny on the blue whale, hooked on the fin whale, a stub on the
     // humpback's hump, two tall ones on the whale shark, none on the sperm and right whales
-    int nd = (k == SPERM || k == RIGHT) ? 0 : (k == SHARK ? 2 : 1);
+    int nd = (k == SPERM || k == RIGHT || k == GRAY) ? 0 : (k == SHARK ? 2 : 1);
     for (int j = ZERO; j < nd; j++) {
         float uf = 0.76;
         vec2 fa = vec2(0.24, -0.06), fb = vec2(-0.06, -0.06), fc = vec2(-0.12, 0.13);
         if (k == FIN)    { uf = 0.70; fa = vec2(0.30, -0.06); fc = vec2(-0.18, 0.22); }
         if (k == HUMP)   { uf = 0.67; fa = vec2(0.18, -0.06); fc = vec2(-0.08, 0.10); }
         if (k == AURORA) { uf = 0.72; fa = vec2(0.22, -0.06); fc = vec2(-0.14, 0.16); }
+        if (k == MINKE)  { uf = 0.66; fa = vec2(0.26, -0.06); fc = vec2(-0.20, 0.24); }   // tall and hooked
         if (k == SHARK) {
             if (j == 0) { uf = 0.50; fa = vec2(0.36, -0.06); fb = vec2(-0.10, -0.06); fc = vec2(-0.24, 0.55); }
             else        { uf = 0.78; fa = vec2(0.12, -0.04); fb = vec2(-0.05, -0.04); fc = vec2(-0.09, 0.16); }
@@ -710,6 +737,8 @@ float creature(vec3 q) {
         if (k == AURORA) { len = 0.95; width = 0.13; }
         if (k == SPERM)  { up = 0.34; len = 0.45; width = 0.14; taper = 0.5; }
         if (k == RIGHT)  { up = 0.33; len = 0.62; width = 0.24; taper = 0.35; }
+        if (k == GRAY)   { up = 0.30; len = 0.72; width = 0.17; taper = 0.60; }
+        if (k == MINKE)  { len = 0.62; }
         if (k == HUMP)   { up = 0.34; len = 1.90; width = 0.15; taper = 0.55; knobs = 1.0;
                            dir = vec3(-0.35, -0.22 + 0.45 * sin(gPhase * 0.5 + 0.6), 0.90); }
         if (k == SHARK)  { up = 0.30; len = 0.85; width = 0.17; taper = 0.7;
@@ -735,6 +764,8 @@ float creature(vec3 q) {
             span = k == SPERM ? 0.95 : (k == FIN ? 0.75 : (k == HUMP ? 1.05 : (k == AURORA ? 0.95 : 0.85)));
             if (k == SPERM) { sweep = 0.40; chord0 = 0.40; }
             if (k == RIGHT) { span = 1.05; sweep = 0.45; chord0 = 0.40; notch = 0.13; }   // broad and smooth
+            if (k == GRAY)  { span = 0.95; notch = 0.12; }
+            if (k == MINKE) { span = 0.78; }
             if (k == HUMP) serr = 0.015;      // the ragged trailing edge
         }
         float a = atan(slope) + 0.50 * cos(gPhase - 3.4);
@@ -795,6 +826,35 @@ vec3 skin(vec3 p, vec3 n, vec3 rd, int i, float shade, float ao) {
         col = mix(col, SPERM_PALE, jaw * 0.8);
         ue = 0.30;
         eyeY = -0.55;
+    } else if (k == GRAY) {
+        // mottled grey with soft pale blotches and scars, clumps of barnacles on the head and back
+        vec2 st = vec2(u * 16.0, ang * 3.0);
+        st += 0.6 * vec2(noise2(st * 1.7 + 2.0), noise2(st * 1.7 + 5.0));   // warped, so no hard pattern
+        float m = noise2(vec2(u * 60.0, ang * 11.0));
+        col = GRAY_SKIN * (0.85 + 0.3 * m);
+        col = mix(col, GRAY_PALE, smoothstep(0.55, 0.85, noise2(st)) * 0.6);
+        vec2 g = vec2(u * 140.0, ang * 28.0);
+        vec2 jit = vec2(hash12(floor(g) + 1.7), hash12(floor(g) + 6.1)) - 0.5;
+        float cluster = smoothstep(0.58, 0.72, noise2(vec2(u * 14.0, ang * 3.5) + 4.0))
+                      * (0.3 + 0.7 * (1.0 - smoothstep(0.25, 0.4, u))) * smoothstep(-0.3, 0.2, yn);
+        float dot1 = (1.0 - smoothstep(0.12, 0.30, length(fract(g) - 0.5 - jit * 0.4))) * step(0.45, hash12(floor(g)));
+        col = mix(col, BARNACLE * (0.8 + 0.3 * hash12(floor(g) + 3.3)), dot1 * cluster * (1.0 - fin));
+        ue = 0.20;
+        eyeY = -0.35;
+    } else if (k == MINKE) {
+        // dark back and white belly, a pale chevron on the shoulder,
+        // and a bright white band across each flipper
+        col = mix(MINKE_BELLY, MINKE_BACK, smoothstep(-0.40, -0.05, yn));
+        float chevron = exp(-pow((u - 0.36) / 0.045, 2.0)) * smoothstep(-0.25, 0.05, yn) * (1.0 - smoothstep(0.35, 0.6, yn));
+        col = mix(col, vec3(0.45, 0.47, 0.50), chevron * 0.7 * (1.0 - fin));
+        vec4 rf = ring(0.31);
+        vec3 root = vec3(HALF_L - 0.31 * BODY_L, rf.x - rf.z * 0.50, rf.w * 0.70);
+        float along = length(vec3(q.x, q.y, abs(q.z)) - root) / 0.62;
+        float band = smoothstep(0.25, 0.32, along) * (1.0 - smoothstep(0.55, 0.62, along));
+        col = mix(col, MINKE_BACK, fin * (1.0 - tail) * 0.85);
+        col = mix(col, vec3(0.92), fin * (1.0 - tail) * band);
+        ue = 0.17;
+        eyeY = -0.28;
     } else if (k == RIGHT) {
         col = RIGHT_SKIN;
         // an irregular white patch on the belly
@@ -868,7 +928,7 @@ vec3 skin(vec3 p, vec3 n, vec3 rd, int i, float shade, float ao) {
     }
 
     // the long grooves of the throat (rorquals only), seen when they roll belly up
-    if (k == BLUE || k == FIN || k == HUMP) {
+    if (k == BLUE || k == FIN || k == HUMP || k == MINKE) {
         float pl = abs(fract(ang * 9.0) - 0.5);
         float throat = smoothstep(-0.15, -0.45, yn) * smoothstep(0.03, 0.08, u)
                      * (1.0 - smoothstep(0.40, 0.48, u)) * (1.0 - fin);
@@ -1044,12 +1104,12 @@ void placeWhales() {
                 scale = 0.32; cen.y += 0.3; rad.xz += vec2(0.45, 0.4);
                 offset -= 0.12; stroke = 0.55; jump *= 0.6; sp = 2;
             } else scale = 0.72;
-        } else if (i == 4) {   // the colourful whale, glowing through the mist
-            kind = AURORA; scale = 0.60; cen = vec3(2.0, 2.55, 1.5); rad = vec3(5.0, 0.40, 3.6);
-            period = P * 0.8; offset = 5.2; stroke = 0.8;
-        } else if (i == 5) {   // the whale shark, only its fins and the top of its back showing
-            kind = SHARK; scale = 0.55; cen = vec3(-1.5, 2.35, -1.5); rad = vec3(6.5, 0.12, 3.6);
-            dir = -1.0; period = P * 1.3; offset = 1.0; stroke = 0.5;
+        } else if (i == 4) {   // the minke whale: small and quick
+            kind = MINKE; scale = 0.45; cen = vec3(2.0, 2.5, 1.5); rad = vec3(5.0, 0.35, 3.6);
+            period = P * 0.65; offset = 5.2; stroke = 0.6;
+        } else if (i == 5) {   // the grey whale, its knuckled back breaking the clouds
+            kind = GRAY; scale = 0.66; cen = vec3(-1.5, 2.45, -1.5); rad = vec3(6.5, 0.30, 3.6);
+            dir = -1.0; period = P * 1.1; offset = 1.0; stroke = 0.9;
         } else if (i == 6) {   // the sperm whale dives deep and comes back up to breathe
             kind = SPERM; scale = 0.62; cen = vec3(0.5, 1.6, -0.5); rad = vec3(6.0, 1.7, 4.4);
             period = P * 0.9; offset = 3.6; stroke = 0.9;
