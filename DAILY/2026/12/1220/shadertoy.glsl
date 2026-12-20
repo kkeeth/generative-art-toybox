@@ -118,6 +118,7 @@ vec3 FLOW;
 vec3  sPos[4];
 float sAge[4];
 float sSize[4];
+float sSeed[4];
 
 // the whale being evaluated
 float gT;
@@ -257,16 +258,42 @@ float cloudSDF(vec3 p, float cov, bool lod) {
     d = smin(d, puffLayer(p, 2.3, 3.9, pSml, vec2(0.30, 0.52), vec2(0.45, 0.85), vec2(0.35, 1.9), 0.5), 0.5);
   }
   d = smin(d, deck, 0.6);
-  // spray: a column that shoots up, spreads and settles back into the sea
+  // spray from the leaps: a column that shoots up and collapses, a crown that
+  // spreads outward, and clumps flung out on falling arcs, all torn up by noise
+  // and different every time
   for (int j = ZERO; j < 4; j++) {
     float age = sAge[j];
-    if (age < 0.0 || age > 7.0) continue;
+    if (age < 0.0 || age > 4.5) continue;
     float sz = sSize[j];
-    float hgt = sz * 3.0 * (1.0 - exp(-6.0 * age)) * exp(-age / 1.6);
-    float rr = sz * (0.35 + 1.1 * (1.0 - exp(-1.3 * age)));
-    vec3 q = p0 - vec3(sPos[j].x, SEA_Y - 0.3 + 0.5 * hgt, sPos[j].z);
-    q /= vec3(rr, 0.5 * hgt + 0.3 * sz, rr);
-    d = smin(d, (length(q) - 1.0) * min(rr, 0.5 * hgt + 0.3 * sz), 0.5);
+    vec3 q = p0 - vec3(sPos[j].x, SEA_Y - 0.25, sPos[j].z);
+    if (length(q.xz) > sz * 4.5 || q.y > sz * 3.5) continue;   // too far to matter
+    float seed = sSeed[j];
+    float g = 3.0 * sz;                                         // gravity, scaled to the splash
+    float fade = 1.0 - smoothstep(1.6, 4.5, age);
+    // the column
+    float v0 = 3.0 * sz;
+    float top = max(v0 * age - 0.5 * g * age * age, 0.0);
+    float rc = sz * (0.18 + 0.22 * age) * fade;
+    float ds = length(vec3(q.x, q.y - clamp(q.y, 0.0, top), q.z)) - rc;
+    // the crown: a ring that runs outward, its rim lifted and then sinking back
+    float ang = atan(q.z, q.x);
+    float R = sz * (0.35 + 1.2 * (1.0 - exp(-1.8 * age))) * (1.0 + 0.18 * sin(ang * 5.0 + seed * 7.0) + 0.10 * sin(ang * 11.0 + seed * 3.0));
+    float yR = sz * 1.3 * age * exp(-1.3 * age);
+    float rt = sz * (0.10 + 0.15 * age) * fade;
+    ds = smin(ds, length(vec2(length(q.xz) - R, q.y - yR)) - rt, 0.3 * sz);
+    // clumps flung out
+    for (int k = ZERO; k < 7; k++) {
+      float h1 = fract(sin(seed * 12.9 + float(k) * 78.2) * 43758.5);
+      float h2 = fract(sin(seed * 39.3 + float(k) * 11.7) * 24634.6);
+      float a = seed * 6.283 + float(k) * 0.898 + h1 * 0.6;
+      float vh = sz * (0.7 + 0.9 * h2), vv = sz * (1.8 + 1.2 * h1);
+      vec3 c = vec3(cos(a) * vh * age, vv * age - 0.5 * g * age * age, sin(a) * vh * age);
+      if (c.y < -0.3 * sz) continue;                          // fallen back in
+      ds = smin(ds, length(q - c) - sz * (0.13 + 0.12 * age) * fade, 0.15 * sz);
+    }
+    // tear the edges
+    ds += (noise3(p0 * (3.2 / sz) + vec3(seed * 17.0, -age * 2.0, 0.0)) - 0.5) * 0.45 * sz;
+    d = smin(d, ds - 0.22 * sz * fade, 0.4 * sz);              // a dense core, so it reads as spray, not mist
   }
   return d;
 }
@@ -1072,9 +1099,11 @@ void setWhale(int i, int kind, float scale, vec3 cen, vec3 rad, float dir,
         sPos[sp]      = P[4] + FLOW * (gT - tau);
         sAge[sp]      = tau + 0.2;
         sSize[sp]     = 0.9 * ts;
+        sSeed[sp]     = fract(laps * 0.618 + 0.13);
         sPos[sp + 1]  = P[5] + FLOW * (gT - tau + T);
         sAge[sp + 1]  = tau - T + 0.1;
         sSize[sp + 1] = 1.6 * ts;
+        sSeed[sp + 1] = fract(laps * 0.618 + 0.57);
     }
     wPitch[i] = pitch;
     wRoll[i] = roll;
