@@ -5,7 +5,8 @@
 //  画面を分割した区画ごとに、傘がひとつずつある。
 //  傘は塗らず、輪郭だけを描く。
 //  傘ひとつにつき、粒はひとつだけ。
-//  粒は布のふちをひと回りし、先端、柄から持ち手へと、輪郭を一筆でたどる。
+//  粒は、先端も柄も持ち手も含めたひと続きの一周の道を、一筆でたどる。
+//  （頂上で先端へ出て戻り、まん中の波の頂で柄を下りて持ち手を回り、また上る）
 //  通った跡は少しずつ消えていく。
 //  大きな傘の粒は速く、小さな傘の粒はゆっくり走り、どの傘も同時に描き終わる。
 //  描き終えたら、すぐに新しい分割・新しい傘で次を描き始める。
@@ -95,23 +96,44 @@ function makeUmbrella(cx, cy, c, w, h) {
     return createVector(cx + lx * cos(rot) - ly * sin(rot), cy + lx * sin(rot) + ly * cos(rot));
   };
 
-  // 傘の布：上の弧と、下のふち（波）をひと続きの輪にする。流れる向きは傘ごとに決める
-  let canopy = [];
-  for (let i = 180; i < 360; i += 6) canopy.push(toWorld(100 * cos(i), 90 * sin(i)));
-  for (let j = 100; j > -100; j -= 40) {
-    for (let i = 360; i > 180; i -= 6) canopy.push(toWorld(j - 20 + 20 * cos(i), 20 * sin(i)));
+  // 輪郭を、ひと続きの一周の道にする（局所座標で組み立てる）
+  //   上の弧の左端 → 頂上で先端へ出て戻る → 上の弧の右端
+  //   → 下のふちの波を右から → まん中の波の頂で柄を下り、持ち手を回って戻り、柄を上る
+  //   → 残りの波 → 上の弧の左端（始めの点）へ
+  const arc = (cx, cy, rx, ry, a0, a1) => {
+    const pts = [];
+    const n = max(1, round(abs(a1 - a0) / 6));
+    for (let k = 0; k <= n; k++) {
+      const a = lerp(a0, a1, k / n);
+      pts.push([cx + rx * cos(a), cy + ry * sin(a)]);
+    }
+    return pts;
+  };
+  const line2 = (x0, y0, x1, y1) => [[x0, y0], [x1, y1]];
+  const pieces = [
+    [arc(0, 0, 100, 90, 180, 270), false], // 上の弧（左半分）
+    [line2(0, -90, 0, -112), true], //          先端へ
+    [line2(0, -112, 0, -90), true], //          先端から戻る
+    [arc(0, 0, 100, 90, 270, 360), false], // 上の弧（右半分）
+    [arc(80, 0, 20, 20, 360, 180), false], // 下のふちの波
+    [arc(40, 0, 20, 20, 360, 180), false],
+    [arc(0, 0, 20, 20, 360, 270), false], //  まん中の波の頂まで
+    [line2(0, -20, 0, 50), true], //            柄を下りる（布の下のふちから見えている部分）
+    [arc(-7.5, 50, 7.5, 10, 0, 180), true], //  持ち手を回る
+    [arc(-7.5, 50, 7.5, 10, 180, 0), true], //  持ち手を戻る
+    [line2(0, 50, 0, -20), true], //            柄を上る
+    [arc(0, 0, 20, 20, 270, 180), false], //  まん中の波の残り
+    [arc(-40, 0, 20, 20, 360, 180), false],
+    [arc(-80, 0, 20, 20, 360, 180), false], // 上の弧の左端に戻る
+  ];
+  let route = [];
+  for (const [pts, part] of pieces) {
+    const r = resample(pts.map(([x, y]) => toWorld(x, y)), STEP, false);
+    for (const q of r) q.part = part;
+    route = route.concat(route.length ? r.slice(1) : r);
   }
-  canopy.push(canopy[0].copy());
-  if (random() < 0.5) canopy.reverse();
-
-  // 先端：布の上から外へ向かって
-  const tip = [];
-  for (let t = 0; t <= 1.001; t += 0.1) tip.push(toWorld(0, lerp(-91, -112, t)));
-
-  // 柄から持ち手まで：布の下から、ひと続きの道にする（輪郭だけなので、布の内側は描かない）
-  const grip = [];
-  for (let t = 0; t <= 1.001; t += 0.05) grip.push(toWorld(0, lerp(0, 50, t)));
-  for (let a = 10; a <= 180; a += 10) grip.push(toWorld(-7.5 + 7.5 * cos(a), 50 + 10 * sin(a)));
+  // 流れる向きは傘ごとに決める
+  if (random() < 0.5) route.reverse();
 
   const col = color(c);
   const scl = sqrt(sx * sy);
@@ -119,7 +141,7 @@ function makeUmbrella(cx, cy, c, w, h) {
     rgb: [red(col), green(col), blue(col)],
     scl,
     weight: constrain(1.3 + 0.4 * scl, 1.3, 2),
-    paths: [resample(canopy, STEP, true), resample(tip, STEP, false), resample(grip, STEP, false)],
+    route, // 最後の点は始めの点と同じ場所
   };
 }
 
@@ -150,15 +172,13 @@ function resample(pts, step, closed) {
 class Pen {
   constructor(u) {
     this.u = u;
-    const [canopy, tip, grip] = u.paths;
-    // 布の輪は、どこから描き始めてもよい
-    const k = floor(random(canopy.length - 1));
-    const ring = canopy.slice(k, -1).concat(canopy.slice(0, k + 1));
-    // とても小さな傘で、道が粒ひとつぶんより短いときは描かない（点のまま残ってしまうので）
-    this.strokes = [ring, tip, grip].filter((pts) => pts.length >= 3);
-    const total = this.strokes.reduce((s, pts) => s + (pts.length - 1) * STEP, 0);
+    // 一周の道は、どこから描き始めてもよい
+    const route = u.route;
+    const k = floor(random(route.length - 1));
+    this.strokes = [route.slice(k, -1).concat(route.slice(0, k + 1))];
+    const total = (this.strokes[0].length - 1) * STEP;
     this.speed = total / DRAW_SEC; // px/秒。どの傘も同じ時間で描き終える
-    this.si = 0;      // いまの筆（0 = 布、1 = 先端、2 = 柄と持ち手）
+    this.si = 0;      // いまの筆（一周の道ひとつだけ）
     this.dist = 0;    // いまの筆で進んだ道のり（px）
     this.trail = [];  // 通った跡 { x, y, t: 通った時刻 ms, lift: ここで筆を上げ直したか, part }
     this.done = false;
@@ -168,7 +188,7 @@ class Pen {
 
   put(j, lift) {
     const q = this.strokes[this.si][j];
-    this.trail.push({ x: q.x, y: q.y, t: millis(), lift, part: this.si > 0 });
+    this.trail.push({ x: q.x, y: q.y, t: millis(), lift, part: q.part });
   }
 
   update() {
@@ -190,7 +210,7 @@ class Pen {
         const a = pts[after];
         const b = pts[after + 1];
         const t = this.dist / STEP - after;
-        this.head = { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), t: millis(), lift: false, part: this.si > 0 };
+        this.head = { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), t: millis(), lift: false, part: a.part };
       }
     }
     if (this.done) this.head = null;
