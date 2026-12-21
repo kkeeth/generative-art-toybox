@@ -4,8 +4,8 @@
 //
 //  画面を分割した区画ごとに、傘がひとつずつある。
 //  傘は塗らず、輪郭だけを、粒子の流れで描く。
-//  どの点でも「いちばん近い輪郭に沿う向き」と「輪郭へ戻る力」を
-//  足したものがベクトル場になる。
+//  どの点でも「いちばん近い輪郭の、少し先へ向かう向き」が
+//  ベクトル場になる。
 //  粒はみな同じ一本の軌道を走り、軌跡の名残は少しずつ消えていく。
 //  消えたところを、次の粒がまた同じ軌道で走り、傘が見え続ける。
 //
@@ -29,10 +29,10 @@ const cp = [
 
 // ---- 調整つまみ -------------------------------------------------
 const DEPTH = 5;          // 分割の回数（元は 10。傘は最大 2^5 = 32 本）
-const SPACING = 45;       // 布の上で、粒と粒のおおよその間隔（px）
+const SPACING = 55;       // 布の上で、粒と粒のおおよその間隔（px）
 const SPEED = 1.8;        // 流れる速さ（px/フレーム、傘の大きさで伸び縮み）
 const TAIL = 100;         // 軌跡の名残が消えるまでのフレーム数
-const PULL = 0.35;        // 輪郭へ戻る力
+const LOOK = 2;           // 輪郭の何点先を目指して流れるか（1 点 = 2.5px）
 const WOBBLE = 0.08;      // ゆらぎ（小さくして、一本の線に保つ）
 const HEAD_ALPHA = 235;   // 粒の頭の濃さ（尾に向かって 0 へ）
 const CYCLE_SEC = 24;     // 描き直すまでの時間（秒）
@@ -64,8 +64,9 @@ function start() {
     const n = max(3, round(canopy.lengthPx / SPACING));
     for (let i = 0; i < n; i++) movers.push(new Mover(u, canopy, false, random(TAIL * 2)));
     // 先端と持ち手：短い道を、粒が順に何度も走る
-    for (let i = 0; i < 2; i++) movers.push(new Mover(u, tip, true, random(TAIL * 1.5)));
-    for (let i = 0; i < 3; i++) movers.push(new Mover(u, grip, true, i * TAIL * 0.6 + random(20)));
+    // （とても小さな傘で、道が粒ひとつぶんより短いときは描かない。点のまま残ってしまうので）
+    if (tip.lengthPx >= 5) for (let i = 0; i < 3; i++) movers.push(new Mover(u, tip, true, i * TAIL * 0.4 + random(15)));
+    if (grip.lengthPx >= 5) for (let i = 0; i < 4; i++) movers.push(new Mover(u, grip, true, i * TAIL * 0.35 + random(15)));
   }
 }
 
@@ -135,22 +136,30 @@ function makeUmbrella(cx, cy, c, w, h) {
     scl,
     speed: SPEED * constrain(sqrt(scl), 0.55, 1.25),
     weight: constrain(1.3 + 0.4 * scl, 1.3, 2),
-    paths: [canopy, tip, grip].map((pts) => resample(pts, 2.5)),
+    paths: [resample(canopy, 2.5, true), resample(tip, 2.5, false), resample(grip, 2.5, false)],
   };
 }
 
-// 点列を、ほぼ等間隔（step px）に打ち直す
-function resample(pts, step) {
+// 点列を、道のりに沿ってきっちり等間隔（step px）に打ち直す
+function resample(pts, step, closed) {
   const out = [pts[0].copy()];
+  let carry = 0; // 前の区間から持ち越した道のり
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1];
     const b = pts[i];
     const d = p5.Vector.dist(a, b);
-    const k = max(1, floor(d / step));
-    for (let j = 1; j <= k; j++) out.push(p5.Vector.lerp(a, b, j / k));
+    let t = step - carry;
+    while (t <= d) {
+      out.push(p5.Vector.lerp(a, b, t / d));
+      t += step;
+    }
+    carry = d - (t - step);
   }
-  out.lengthPx = out.reduce((s, p, i) => (i ? s + p5.Vector.dist(out[i - 1], p) : 0), 0);
-  out.closed = p5.Vector.dist(out[0], out[out.length - 1]) < 1;
+  const end = pts[pts.length - 1];
+  if (p5.Vector.dist(out[out.length - 1], end) > 0.01) out.push(end.copy());
+  out.lengthPx = (out.length - 1) * step;
+  out.closed = closed; // 布は輪、先端と持ち手は端のある道
+  if (closed) out[out.length - 1] = out[0].copy();
   return out;
 }
 
@@ -165,56 +174,31 @@ class Mover {
 
   // 道の上に置き直す。輪（布）はどこからでも、先端・持ち手は道の始まりから
   spawn() {
-    this.i = this.path.closed ? floor(random(this.path.length - 1)) : 0;
-    this.pos = this.path[this.i].copy();
+    this.s = this.path.closed ? floor(random(this.path.length - 1)) : 0; // 輪郭の上の目印（点の番号）
+    this.pos = this.path[this.s].copy();
     this.trail = [this.pos.copy()];
     this.life = this.path.closed ? random(220, 520) : Infinity;
     this.age = 0;
     this.running = true; // false になると、頭は止まり、名残だけが消えていく
   }
 
-  tangentAt(i) {
-    const a = this.path[max(0, i - 1)];
-    const b = this.path[min(this.path.length - 1, i + 1)];
-    return p5.Vector.sub(b, a).normalize();
+  // 道の上の番号。輪（布）はひと回りしたら始めに戻る
+  at(j) {
+    const len = this.path.length;
+    return this.path.closed ? (j + len - 1) % (len - 1) : min(j, len - 1);
   }
 
-  // 近くだけを探して、いちばん近い輪郭の点を見つける
-  nearest() {
-    let best = this.i;
-    let bd = Infinity;
-    for (let k = -4; k <= 6; k++) {
-      const j = this.i + k;
-      if (j < 0 || j >= this.path.length) continue;
-      const d = sq(this.path[j].x - this.pos.x) + sq(this.path[j].y - this.pos.y);
-      if (d < bd) {
-        bd = d;
-        best = j;
-      }
-    }
-    return best;
-  }
-
-  // ベクトル場：いちばん近い輪郭に沿う向き ＋ 輪郭へ戻る力 ＋ ごく小さなゆらぎ
+  // ベクトル場：輪郭の上を進む目印の、少し先へ向かう流れ ＋ ごく小さなゆらぎ
+  // （目印は輪郭に沿って必ず前へ進むので、波の尖りや折り返しでも粒は止まらない）
   flow() {
-    this.i = this.nearest();
+    this.s += this.u.speed / 2.5;
     const last = this.path.length - 1;
-    if (this.i >= last) {
-      if (!this.path.closed) return false; // 道の終わりに着いた
-      this.i = 1;
-      this.pos.set(this.path[0]);
-    }
-    const t = this.tangentAt(this.i);
-    const n = createVector(-t.y, t.x);
-    const p = this.path[this.i];
-    // 波の尖りなどで輪郭から外れかけたら、輪郭の上へ戻す（関係のない場所へ線を引かないように）
-    if (p5.Vector.dist(this.pos, p) > 3) this.pos.set(p);
-    const side = (this.pos.x - p.x) * n.x + (this.pos.y - p.y) * n.y;
+    if (!this.path.closed && this.s >= last) return false; // 道の終わりに着いた
+    const k = floor(this.s);
+    const target = p5.Vector.lerp(this.path[this.at(k + LOOK)], this.path[this.at(k + LOOK + 1)], this.s - k);
+    const d = p5.Vector.sub(target, this.pos);
     const a = noise(this.pos.x * 0.01, this.pos.y * 0.01, frameCount * 0.005) * 720;
-    this.pos
-      .add(p5.Vector.mult(t, this.u.speed))
-      .add(p5.Vector.mult(n, -side * PULL))
-      .add(cos(a) * WOBBLE, sin(a) * WOBBLE);
+    this.pos.add(d.limit(this.u.speed * 1.5)).add(cos(a) * WOBBLE, sin(a) * WOBBLE);
     return true;
   }
 
@@ -224,8 +208,16 @@ class Mover {
       return;
     }
     if (this.running) {
-      this.running = this.flow() && ++this.age < this.life && !ending;
-      if (this.running) this.trail.push(this.pos.copy());
+      const moved = this.flow();
+      if (moved) this.trail.push(this.pos.copy());
+      if (!moved || ++this.age >= this.life || ending) {
+        this.running = false;
+        this.drainFrom = this.trail.length;
+      }
+    } else if (this.path.closed && this.flow()) {
+      // 布の粒は、止まらずに流れながら、尾の方から縮んで消える（頭が点のまま残らないように）
+      this.trail.push(this.pos.copy());
+      this.trail.shift();
     }
     // 名残は、TAIL フレームぶんだけ残る。止まったあとは尾から消えていく
     if (this.trail.length > TAIL || !this.running) this.trail.shift();
@@ -244,14 +236,15 @@ class Mover {
     if (n < 2) return;
     const [r, g, b] = this.u.rgb;
     // 走り出しは名残も短い。尾から頭へ、だんだん濃くなる一本の線
-    const k = min(1, n / TAIL);
+    // 消えていくときは、残りの長さに合わせて全体も薄くする
+    const k = this.running ? 0.4 + 0.6 * min(1, n / TAIL) : n / this.drainFrom;
     const CH = 7;
     strokeWeight(this.u.weight * (this.isPart ? 1.25 : 1));
     for (let c = 0; c < CH; c++) {
       const s = floor((c * (n - 1)) / CH);
       const e = floor(((c + 1) * (n - 1)) / CH);
       if (e <= s) continue;
-      stroke(r, g, b, HEAD_ALPHA * pow((c + 1) / CH, 1.1) * (0.4 + 0.6 * k));
+      stroke(r, g, b, HEAD_ALPHA * pow((c + 1) / CH, 1.1) * k);
       beginShape();
       for (let j = s; j <= e; j++) vertex(this.trail[j].x, this.trail[j].y);
       endShape();
