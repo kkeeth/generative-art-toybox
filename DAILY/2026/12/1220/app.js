@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------
 
 // ---- 固定 -------------------------------------------------------
-const MAX_PARTICLES = 5600; // 同時にいられる粒子の数
+const MAX_PARTICLES = 7000; // 同時にいられる粒子の数
 const TRAIL_FADE = 10;      // 軌跡が闇に戻る速さ（小さいほど長く残る）
 const WHITE = [255, 250, 244];
 const HUES = [
@@ -25,6 +25,11 @@ const HUES = [
   [255, 80, 170],  // 牡丹
   [180, 70, 255],  // 紫
   [130, 90, 255],  // 菫
+];
+// ところどころにうっすら混ざる差し色
+const GLINTS = [
+  [70, 225, 200],  // 青緑
+  [255, 220, 90],  // 黄
 ];
 // ----------------------------------------------------------------
 
@@ -123,7 +128,7 @@ function project(x, y, z) {
 // 光の川：全体の軸のまわりに、等しい間隔で傾けた軸を持つ数本の帯。
 // 半径を少しずつ変えて、何本もの川が重なり合って球をつくる
 function makeRivers() {
-  const k = floor(random(9, 13));
+  const k = floor(random(7, 10)); // 本数を減らし、1 本あたりの粒子を増やして川を太くする
   const tilt = random(0.55, 0.95);           // 全体の軸からの傾き
   const ref = abs(axis.y) < 0.9 ? createVector(0, 1, 0) : createVector(1, 0, 0);
   const u = p5.Vector.cross(axis, ref).normalize();
@@ -149,8 +154,13 @@ function makeRivers() {
       // 蛇行：川の面が、流れに沿ってゆるやかに波打つ
       wamp: random(0.1, 0.24),
       wph: random(TWO_PI),
+      // 帯の横幅（球の半径に対する割合）。きしめんのように、横に広く、厚みは薄く
+      width: random(0.2, 0.32),
     });
   }
+  // 1〜2 本の川だけを、青緑か黄色の川にする（全体ではなく、川ごとはっきり色づく）
+  const glintCount = random() < 0.5 ? 1 : 2;
+  for (const rv of shuffle(list.slice()).slice(0, glintCount)) rv.glint = random(GLINTS);
   return list;
 }
 
@@ -201,7 +211,7 @@ function draw() {
 
   // 生まれる量：はじめは点だけ、やがて溢れ、ほどけるころには止まる
   const emit = ease(0.04, 0.45, p) * (1 - ease(0.55, 0.72, p));
-  const n = floor(emit * 95);
+  const n = floor(emit * 120);
   for (let i = 0; i < n && particles.length < MAX_PARTICLES; i++) particles.push(new Mote(p, S));
 
   trail.blendMode(ADD);
@@ -242,7 +252,7 @@ function drawSpark(p, S) {
 }
 
 // ベクトル場（3 次元）：中心へ引く力＋渦＋ゆらぎ＋外へほどく力
-function field(x, y, z, p, S, orbit, ax, rv) {
+function field(x, y, z, p, S, orbit, ax, rv, lateral) {
   const r = max(1, sqrt(x * x + y * y + z * z));
   const ux = x / r, uy = y / r, uz = z / r;
   // 渦：粒子ごとの軸 × 中心からの向き（軸がばらけるほど、光は円盤ではなく球に近づく）
@@ -253,7 +263,7 @@ function field(x, y, z, p, S, orbit, ax, rv) {
   const tl = sqrt(tx * tx + ty * ty + tz * tz);
   if (tl > 0.08) { tx /= tl; ty /= tl; tz /= tl; }
 
-  const core = S * (0.03 + 0.2 * ease(0.05, 0.55, p)); // 光が溜まる半径は育っていく
+  const core = S * (0.09 + 0.14 * ease(0.05, 0.55, p)); // 光が溜まる半径は育っていく（はじめから少し大きく、最大は同じ 0.23）
   const target = core * orbit;
   const hold = 1 - ease(0.5, 0.75, p);                   // 引く力はやがてゆるむ
   const release = ease(0.55, 0.85, p);                   // 外へほどける力
@@ -264,7 +274,8 @@ function field(x, y, z, p, S, orbit, ax, rv) {
   const along = atan2(x * rv.rw.x + y * rv.rw.y + z * rv.rw.z, x * rv.ru.x + y * rv.ru.y + z * rv.ru.z);
   const off = (core * rv.wamp * sin(2 * along + rv.wph + simTime * 0.15)) / S;
   const d = (x * ax.x + y * ax.y + z * ax.z) / S;
-  const band = -(d - off) * 3.2 * hold;
+  // 帯の中の自分の横位置へ強く引き寄せる（帯の縁がくっきりし、横に平たく広がる）
+  const band = -(d - off - (lateral * core) / S) * 6 * hold;
   const swirl = (0.35 + 0.65 * sqrt(core / (r + core * 0.25))) * (0.55 + 0.45 * hold);
   // ゆらぎ：3 次元の向きを noise から決める。ほどけるにつれて強くなる
   // 模様の大きさは変えない（大きなうねりのまま、近くの粒子をまとめて流す）
@@ -311,22 +322,30 @@ class Mote {
     this.px = s.x;
     this.py = s.y;
     // 川の高さのまわりに、わずかな幅を持たせる
-    this.orbit = this.river.radius * random(0.86, 1.14);
+    // 厚み（半径の方向）は薄く
+    this.orbit = this.river.radius * random(0.97, 1.03);
+    // 帯の中での横位置（川の面から、軸の方向へどれだけずれて流れるか）
+    this.lateral = random(-1, 1) * this.river.width;
     this.speed = random(0.6, 1.25);
     this.age = 0;
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
     this.hue = hues[hues.length === 2 && d.x * axis.z - d.z * axis.x > 0 ? 1 : 0];
-    // 川の軸をほんのわずかだけ揺らして、川に厚みを持たせる
-    this.axis = p5.Vector.add(this.river.axis, p5.Vector.random3D().mult(0.08)).normalize();
-    // 3 割ほどは白に近いまま残す（すべてが赤紫に染まって暗くならないように）
-    this.tintMax = random() < 0.3 ? 0.25 : 0.75;
+    // 川の軸はほとんど揺らさない（帯がよれず、平たいまま流れる）
+    this.axis = p5.Vector.add(this.river.axis, p5.Vector.random3D().mult(0.02)).normalize();
+    // 1.5 割ほどは白に近いまま残す（すべてが赤紫に染まって暗くならないように）
+    this.tintMax = random() < 0.15 ? 0.25 : 0.85;
+        // 色の川に属する粒子は、その色にしっかり染まる
+    if (this.river.glint) {
+      this.hue = this.river.glint;
+      this.tintMax = random(0.8, 0.95);
+    }
     this.tintDelay = random(0, 0.12);
     this.bright = random(0.5, 1);
     this.dead = false;
   }
 
   step(dt, p, S) {
-    const v = field(this.x, this.y, this.z, p, S, this.orbit, this.axis, this.river);
+    const v = field(this.x, this.y, this.z, p, S, this.orbit, this.axis, this.river, this.lateral);
     // 粒子ごとにばらばらの方角へは散らさない。場の流れにだけ乗る
     this.x += v.x * dt * this.speed;
     this.y += v.y * dt * this.speed;
@@ -344,7 +363,7 @@ class Mote {
     const end = 1 - ease(0.85, 0.99, p);
     const depth = constrain(pow(s.f, 1.2), 0.55, 1.25); // 手前ほど少し明るく、奥ほど少し暗く
     // 中心のそばは控えめに（はじめに真ん中が白く飛ばないように）
-    const core = S * (0.03 + 0.2 * ease(0.05, 0.55, p));
+    const core = S * (0.09 + 0.14 * ease(0.05, 0.55, p));
     const centerDim = 0.6 + 0.4 * ease(0, core * 0.9, r);
     // 色に染まるほど暗く見えるので、そのぶん明るさを足して釣り合わせる
     const t = this.tintMax * ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
@@ -358,11 +377,11 @@ class Mote {
     if (diff < -PI) diff += TWO_PI;
     const reach = diff < 0 ? 1.5 : 0.35; // 頭の前は短く、後ろの尾は長く
     const current = exp(-sq(diff / reach));
-    const riverLight = lerp(0.12 + 0.88 * current, 1, ease(0.55, 0.8, p));
-    const a = 72 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t) * riverLight;
+    const riverLight = lerp(0.3 + 0.7 * current, 1, ease(0.55, 0.8, p));
+    const a = 60 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t) * riverLight;
     if (a >= 0.5) {
       g.stroke(lerp(WHITE[0], this.hue[0], t), lerp(WHITE[1], this.hue[1], t), lerp(WHITE[2], this.hue[2], t), a);
-      g.strokeWeight((1 + 0.4 * t) * constrain(s.f, 0.6, 1.6));
+      g.strokeWeight((1.3 + 0.4 * t) * constrain(s.f, 0.6, 1.6));
       g.line(this.px, this.py, s.x, s.y);
     }
     this.px = s.x;
