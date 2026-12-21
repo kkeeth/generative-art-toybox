@@ -30,7 +30,10 @@ const cp = [
 
 // ---- 調整つまみ -------------------------------------------------
 const DEPTH = 5;          // 分割の回数（元は 10。傘は最大 2^5 = 32 本）
-const STRAND_DENSITY = 0.55; // 輪郭 1px あたりの粒子の数
+const CANOPY_DENSITY = 0.2; // 布の輪郭 1px あたりの粒子の数（少なめにして、ところどころ途切れさせる）
+const PART_DENSITY = 0.7;   // 先端・柄・持ち手の 1px あたりの粒子の数（はっきり見せる）
+const PART_LANE = 0.5;      // 先端・柄・持ち手のレーンの幅（布に対する倍率。細く締まった線に）
+const PART_WEIGHT = 1.1;    // 先端・柄・持ち手の線の太さ（布は 0.9）
 const LANE = 5;           // 輪郭からどれだけ離れたレーンを流れるか（px、傘の大きさで伸び縮み）
 const SPEED = 1.6;        // 流れる速さ（px/フレーム）
 const WOBBLE = 0.35;      // ゆらぎの強さ
@@ -62,9 +65,10 @@ function start() {
   dividedRect(20, 20, width - 40, height - 40, DEPTH);
   for (const u of umbrellas) {
     for (const [k, path] of u.paths.entries()) {
-      // 柄と持ち手は短く細いので、粒子を多めにして線をはっきりさせる
-      const n = floor(path.lengthPx * STRAND_DENSITY * (k === 0 ? 1 : 3));
-      for (let i = 0; i < n; i++) movers.push(new Mover(u, path));
+      // 布は粒を少なめに。先端・柄・持ち手は短いので、粒を多めにして線をはっきりさせる
+      const isPart = k !== 0;
+      const n = max(isPart ? 6 : 0, floor(path.lengthPx * (isPart ? PART_DENSITY : CANOPY_DENSITY)));
+      for (let i = 0; i < n; i++) movers.push(new Mover(u, path, isPart));
     }
   }
 }
@@ -151,12 +155,14 @@ function resample(pts, step) {
 }
 
 class Mover {
-  constructor(u, path) {
+  constructor(u, path, isPart) {
     this.u = u;
     this.path = path;
+    this.isPart = isPart;
+    this.dir = random() < 0.5 ? 1 : -1; // 輪郭をどちら向きに流れるか
     this.i = floor(random(path.length - 1));
     // 自分のレーン：輪郭からの距離（左右どちらか）。傘が小さいほどレーンも細い
-    this.lane = randomGaussian(0, LANE * 0.5) * constrain(u.scl, 0.3, 1.5);
+    this.lane = randomGaussian(0, LANE * 0.5) * constrain(u.scl, 0.3, 1.5) * (isPart ? PART_LANE : 1);
     const t = this.tangentAt(this.i);
     const p = path[this.i];
     this.pos = createVector(p.x - t.y * this.lane, p.y + t.x * this.lane);
@@ -192,13 +198,14 @@ class Mover {
   step() {
     this.i = this.nearest();
     if (this.i >= this.path.length - 1 || this.i <= 0) {
-      // 閉じた輪（布）なら反対側へつなぐ。柄と持ち手は端で終わる
+      // 閉じた輪（布）なら反対側へつなぐ。先端・柄・持ち手は端で折り返し、短い線を何度もなぞる
       const closed = p5.Vector.dist(this.path[0], this.path[this.path.length - 1]) < 1;
-      if (!closed) {
-        this.dead = true;
-        return;
+      if (closed) {
+        this.i = this.i <= 0 ? this.path.length - 2 : 1;
+      } else {
+        this.dir = this.i <= 0 ? 1 : -1;
+        this.i = constrain(this.i, 1, this.path.length - 2);
       }
-      this.i = this.i <= 0 ? this.path.length - 2 : 1;
     }
     const t = this.tangentAt(this.i);
     const n = createVector(-t.y, t.x);
@@ -212,7 +219,7 @@ class Mover {
 
     // ベクトル場：輪郭に沿う向き ＋ レーンへ戻る力 ＋ ゆらぎ
     const a = noise(this.pos.x * 0.012, this.pos.y * 0.012, frameCount * 0.004) * 720;
-    const v = p5.Vector.mult(t, this.speed)
+    const v = p5.Vector.mult(t, this.speed * this.dir)
       .add(p5.Vector.mult(n, (this.lane - side) * 0.12))
       .add(createVector(cos(a), sin(a)).mult(WOBBLE));
 
@@ -227,6 +234,7 @@ class Mover {
     const f = sin((this.age / this.life) * 180);
     const [r, g, b] = this.u.rgb;
     stroke(r, g, b, ALPHA * f);
+    strokeWeight(this.isPart ? PART_WEIGHT : 0.9);
     line(this.prev.x, this.prev.y, this.pos.x, this.pos.y);
   }
 }
@@ -242,7 +250,6 @@ function draw() {
     return;
   }
 
-  strokeWeight(0.9);
   strokeCap(SQUARE);
   for (const m of movers) {
     if (m.dead) continue;
