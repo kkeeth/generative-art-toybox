@@ -7,9 +7,9 @@
 //  傘ひとつにつき、粒はひとつだけ。
 //  粒は、先端も柄も持ち手も含めたひと続きの一周の道を、一筆でたどる。
 //  （頂上で先端へ出て戻り、まん中の波の頂で柄を下りて持ち手を回り、また上る）
-//  通った跡は少しずつ消えていく。
+//  通った跡はそのまま残り、傘がひとつ描き上がる。
 //  大きな傘の粒は速く、小さな傘の粒はゆっくり走り、どの傘も同時に描き終わる。
-//  描き終えたら、すぐに新しい分割・新しい傘で次を描き始める。
+//  描き上がったら少しだけ眺め、ふっと消えて、新しい分割・新しい傘で次を描く。
 //
 //  操作
 //    クリック : 昼と夜を切り替えて、描き直す
@@ -30,17 +30,17 @@ const cp = [
 // ---- 調整つまみ -------------------------------------------------
 const DEPTH = 5;          // 分割の回数（元は 10。傘は最大 2^5 = 32 本）
 const DRAW_SEC = 3;       // ひとつの傘を描き終えるまでの時間（秒）。どの傘も同じ
-const TAIL_SEC = 2.6;     // 通った跡が消えるまでの時間（秒）
-const AFTER_FADE = 4;     // 次を描き始めたあと、前の跡が消える速さ（倍）
-const HEAD_ALPHA = 235;   // 粒の頭の濃さ（跡の古い方へ 0 に）
+const HOLD_SEC = 0.6;     // 描き上がってから消え始めるまで（秒）
+const FADE_SEC = 1.2;     // 消えていくのにかける時間（秒）
+const LINE_ALPHA = 230;   // 線の濃さ
 // ----------------------------------------------------------------
 
 const STEP = 2.5; // 輪郭の点の間隔（px）
 let isNight = false;
 let W;
 let umbrellas = [];
-let pens = [];   // いま描いている粒（傘ひとつにひとつ）
-let ghosts = []; // ひとつ前の回の粒。跡が消えるまで残す
+let pens = [];       // いま描いている粒（傘ひとつにひとつ）
+let doneAt = null;   // すべての傘を描き上げた時刻（ms）
 
 function setup() {
   W = floor((windowHeight - 100) / 2) * 2;
@@ -53,6 +53,7 @@ function start() {
   umbrellas = [];
   dividedRect(20, 20, width - 40, height - 40, DEPTH);
   pens = umbrellas.map((u) => new Pen(u));
+  doneAt = null;
 }
 
 // 元の作品と同じ分割。ただし葉の区画では、塗らずに傘の輪郭だけを集める
@@ -180,15 +181,14 @@ class Pen {
     this.speed = total / DRAW_SEC; // px/秒。どの傘も同じ時間で描き終える
     this.si = 0;      // いまの筆（一周の道ひとつだけ）
     this.dist = 0;    // いまの筆で進んだ道のり（px）
-    this.trail = [];  // 通った跡 { x, y, t: 通った時刻 ms, lift: ここで筆を上げ直したか, part }
+    this.trail = [];  // 通った跡 { x, y, lift: ここで筆を上げ直したか, part }
     this.done = false;
-    this.fadeFrom = null; // 次の回に移った時刻（ms）
     this.put(0, true);
   }
 
   put(j, lift) {
     const q = this.strokes[this.si][j];
-    this.trail.push({ x: q.x, y: q.y, t: millis(), lift, part: q.part });
+    this.trail.push({ x: q.x, y: q.y, lift, part: q.part });
   }
 
   update() {
@@ -210,32 +210,21 @@ class Pen {
         const a = pts[after];
         const b = pts[after + 1];
         const t = this.dist / STEP - after;
-        this.head = { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), t: millis(), lift: false, part: a.part };
+        this.head = { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), lift: false, part: a.part };
       }
     }
     if (this.done) this.head = null;
-    // 古い跡から消す
-    while (this.trail.length && this.age(this.trail[0]) > 1) this.trail.shift();
   }
 
-  // 跡の古さ（0 = いま通った、1 = 消える）
-  age(p) {
-    let a = millis() - p.t;
-    if (this.fadeFrom !== null) a += (millis() - this.fadeFrom) * (AFTER_FADE - 1);
-    return a / (TAIL_SEC * 1000);
-  }
-
-  draw() {
+  // 跡を、柄・持ち手と布とで太さを分けて、一本の線として引く。k は全体の濃さ（1 → 0 で消える）
+  draw(k) {
     const pts = this.head ? this.trail.concat([this.head]) : this.trail;
     if (pts.length < 2) return;
     const [r, g, b] = this.u.rgb;
-    const BANDS = 7;
-    // 古さで 7 段に分け、段ごとに一本の線として引く。新しい跡ほど濃い
+    stroke(r, g, b, LINE_ALPHA * k);
     let shape = null;
-    let band = -1;
     const flush = () => {
       if (shape && shape.length >= 2) {
-        stroke(r, g, b, HEAD_ALPHA * pow((BANDS - band) / BANDS, 1.1));
         strokeWeight(this.u.weight * (shape.part ? 1.25 : 1));
         beginShape();
         for (const q of shape) vertex(q.x, q.y);
@@ -244,13 +233,11 @@ class Pen {
     };
     for (let j = 0; j < pts.length; j++) {
       const p = pts[j];
-      const bnd = min(BANDS - 1, floor(this.age(p) * BANDS));
-      if (p.lift || bnd !== band || p.part !== (shape && shape.part)) {
+      if (p.lift || p.part !== (shape && shape.part)) {
         flush();
-        // 段の変わり目は、前の点からつないで隙間を作らない（筆を上げたところはつながない）
+        // 変わり目は、前の点からつないで隙間を作らない（筆を上げたところはつながない）
         shape = !p.lift && j > 0 ? [pts[j - 1], p] : [p];
         shape.part = p.part;
-        band = bnd;
       } else {
         shape.push(p);
       }
@@ -265,22 +252,20 @@ function draw() {
   strokeCap(SQUARE); // 区切りの継ぎ目で、端どうしが重なって点に見えないように
   strokeJoin(ROUND);
 
-  for (const g of ghosts) {
-    g.update();
-    g.draw();
-  }
-  ghosts = ghosts.filter((g) => g.trail.length > 0);
-  for (const p of pens) {
-    p.update();
-    p.draw();
+  // 描き上がったら、少し眺めて、ゆっくり消す。消えきったら次の回へ
+  if (doneAt === null && pens.every((p) => p.done)) doneAt = millis();
+  let k = 1;
+  if (doneAt !== null) {
+    const t = (millis() - doneAt) / 1000 - HOLD_SEC;
+    k = 1 - constrain(t / FADE_SEC, 0, 1);
+    k = k * k * (3 - 2 * k); // なめらかに
   }
 
-  // すべての傘を描き終えたら、すぐに次の回へ。前の回の跡は速めに消していく
-  if (pens.every((p) => p.done)) {
-    for (const p of pens) p.fadeFrom = millis();
-    ghosts = ghosts.concat(pens);
-    start();
+  for (const p of pens) {
+    p.update();
+    p.draw(k);
   }
+  if (k <= 0) start();
 }
 
 function keyPressed() {
@@ -289,6 +274,5 @@ function keyPressed() {
 
 function mousePressed() {
   isNight = !isNight;
-  ghosts = [];
   start();
 }
