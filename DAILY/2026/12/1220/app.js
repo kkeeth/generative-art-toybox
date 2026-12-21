@@ -154,6 +154,8 @@ function makeRivers() {
       // 蛇行：川の面が、流れに沿ってゆるやかに波打つ
       wamp: random(0.1, 0.24),
       wph: random(TWO_PI),
+      // 帯の横幅（球の半径に対する割合）。きしめんのように、横に広く、厚みは薄く
+      width: random(0.2, 0.32),
     });
   }
   // 1〜2 本の川だけを、青緑か黄色の川にする（全体ではなく、川ごとはっきり色づく）
@@ -250,7 +252,7 @@ function drawSpark(p, S) {
 }
 
 // ベクトル場（3 次元）：中心へ引く力＋渦＋ゆらぎ＋外へほどく力
-function field(x, y, z, p, S, orbit, ax, rv) {
+function field(x, y, z, p, S, orbit, ax, rv, lateral) {
   const r = max(1, sqrt(x * x + y * y + z * z));
   const ux = x / r, uy = y / r, uz = z / r;
   // 渦：粒子ごとの軸 × 中心からの向き（軸がばらけるほど、光は円盤ではなく球に近づく）
@@ -272,7 +274,8 @@ function field(x, y, z, p, S, orbit, ax, rv) {
   const along = atan2(x * rv.rw.x + y * rv.rw.y + z * rv.rw.z, x * rv.ru.x + y * rv.ru.y + z * rv.ru.z);
   const off = (core * rv.wamp * sin(2 * along + rv.wph + simTime * 0.15)) / S;
   const d = (x * ax.x + y * ax.y + z * ax.z) / S;
-  const band = -(d - off) * 3.2 * hold;
+  // 帯の中の自分の横位置へ強く引き寄せる（帯の縁がくっきりし、横に平たく広がる）
+  const band = -(d - off - (lateral * core) / S) * 6 * hold;
   const swirl = (0.35 + 0.65 * sqrt(core / (r + core * 0.25))) * (0.55 + 0.45 * hold);
   // ゆらぎ：3 次元の向きを noise から決める。ほどけるにつれて強くなる
   // 模様の大きさは変えない（大きなうねりのまま、近くの粒子をまとめて流す）
@@ -319,13 +322,16 @@ class Mote {
     this.px = s.x;
     this.py = s.y;
     // 川の高さのまわりに、わずかな幅を持たせる
-    this.orbit = this.river.radius * random(0.8, 1.2);
+    // 厚み（半径の方向）は薄く
+    this.orbit = this.river.radius * random(0.97, 1.03);
+    // 帯の中での横位置（川の面から、軸の方向へどれだけずれて流れるか）
+    this.lateral = random(-1, 1) * this.river.width;
     this.speed = random(0.6, 1.25);
     this.age = 0;
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
     this.hue = hues[hues.length === 2 && d.x * axis.z - d.z * axis.x > 0 ? 1 : 0];
-    // 川の軸をほんのわずかだけ揺らして、川に厚みを持たせる
-    this.axis = p5.Vector.add(this.river.axis, p5.Vector.random3D().mult(0.12)).normalize();
+    // 川の軸はほとんど揺らさない（帯がよれず、平たいまま流れる）
+    this.axis = p5.Vector.add(this.river.axis, p5.Vector.random3D().mult(0.02)).normalize();
     // 1.5 割ほどは白に近いまま残す（すべてが赤紫に染まって暗くならないように）
     this.tintMax = random() < 0.15 ? 0.25 : 0.85;
         // 色の川に属する粒子は、その色にしっかり染まる
@@ -339,7 +345,7 @@ class Mote {
   }
 
   step(dt, p, S) {
-    const v = field(this.x, this.y, this.z, p, S, this.orbit, this.axis, this.river);
+    const v = field(this.x, this.y, this.z, p, S, this.orbit, this.axis, this.river, this.lateral);
     // 粒子ごとにばらばらの方角へは散らさない。場の流れにだけ乗る
     this.x += v.x * dt * this.speed;
     this.y += v.y * dt * this.speed;
