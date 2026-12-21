@@ -4,7 +4,7 @@
 //  そこから粒子がこぼれ出し、渦を巻くベクトル場に捕まって、
 //  まわりを回りながら光を溜めていく。
 //  見ている視点は、ゆっくりとそのまわりを回っている。
-//  白かった光は、時間が経つにつれて 1〜2 色に染まっていく。
+//  白かった光は、時間が経つにつれて 3 色に染まっていく。
 //  やがて場の引く力がゆるみ、光は四方へ散らばって、霧のように消えていく。
 //  まわりには小さな星が散らばっていて、視点と一緒にゆっくり流れていく。
 //  暗闇に戻ったら、また別の点から生まれる。
@@ -37,7 +37,7 @@ let seed = 12345;
 let cycleSec;   // 生まれてからほどけるまでの秒数（シードごとに決まる）
 let axis;       // 渦の軸（3 次元、誕生ごとに傾きが変わる）
 let rivers = []; // 球をつくる光の川（それぞれ軸と半径を持ち、同じ川の粒子は束になって流れる）
-let hues;       // この誕生で光が染まっていく色（1〜2 色）
+let hues;       // この誕生で光が染まっていく色（3 色）
 let noiseOff;   // サイクルごとに場の模様を変える
 let cycle = 0;
 
@@ -164,12 +164,10 @@ function makeRivers() {
   return list;
 }
 
-// 1 色か 2 色を選ぶ
+// 光が染まっていく色を選ぶ
 function pickHues() {
-  const a = floor(random(HUES.length));
-  if (random() < 0.5) return [HUES[a]];
-  const b = (a + 1 + floor(random(HUES.length - 1))) % HUES.length;
-  return [HUES[a], HUES[b]];
+  // 4 色から 3 色を選ぶ（誕生ごとに組み合わせと並びが変わる）
+  return shuffle(HUES.slice()).slice(0, 3);
 }
 
 // なめらかな 0→1
@@ -329,7 +327,8 @@ class Mote {
     this.speed = random(0.6, 1.25);
     this.age = 0;
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
-    this.hue = hues[hues.length === 2 && d.x * axis.z - d.z * axis.x > 0 ? 1 : 0];
+    // 3 色を、生まれた向きで 3 つに分けて受け持つ（同じ川の粒子は、ほぼ同じ色になる）
+    this.hue = hues[floor(((atan2(d.z, d.x) + PI) / TWO_PI) * hues.length) % hues.length];
     // 川の軸はほとんど揺らさない（帯がよれず、平たいまま流れる）
     this.axis = p5.Vector.add(this.river.axis, p5.Vector.random3D().mult(0.02)).normalize();
     // 1.5 割ほどは白に近いまま残す（すべてが赤紫に染まって暗くならないように）
