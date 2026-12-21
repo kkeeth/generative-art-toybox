@@ -9,6 +9,9 @@
 //  粒子はそれぞれ輪郭から少しずれたレーンを流れ、
 //  何本もの細い筋が重なって、傘の線になっていく。
 //
+//  描き終えたら少し眺める時間をおき、ふっと消えて、
+//  新しい分割・新しい傘で描き直す。
+//
 //  操作
 //    クリック : 昼と夜を切り替えて、描き直す
 //    c     : 画像保存
@@ -32,12 +35,16 @@ const LANE = 5;           // 輪郭からどれだけ離れたレーンを流れ
 const SPEED = 1.6;        // 流れる速さ（px/フレーム）
 const WOBBLE = 0.35;      // ゆらぎの強さ
 const ALPHA = 55;         // 1 本の筋の濃さ
+const HOLD_SEC = 8;       // 描き終えてから、描き直すまでの時間（秒）
+const FADE_FRAMES = 45;   // 消えていくのにかけるフレーム数
 // ----------------------------------------------------------------
 
 let isNight = false;
 let W;
 let umbrellas = [];
 let movers = [];
+let doneAt = null; // 描き終えた時刻（ms）。描いている間は null
+let fade = 0;      // 消えていく途中のフレーム数
 
 function setup() {
   W = floor((windowHeight - 100) / 2) * 2;
@@ -50,6 +57,8 @@ function start() {
   background(isNight ? 50 : 255);
   umbrellas = [];
   movers = [];
+  doneAt = null;
+  fade = 0;
   dividedRect(20, 20, width - 40, height - 40, DEPTH);
   for (const u of umbrellas) {
     for (const [k, path] of u.paths.entries()) {
@@ -58,7 +67,6 @@ function start() {
       for (let i = 0; i < n; i++) movers.push(new Mover(u, path));
     }
   }
-  loop();
 }
 
 // 元の作品と同じ分割。ただし葉の区画では、塗らずに傘の輪郭だけを集める
@@ -224,6 +232,16 @@ class Mover {
 }
 
 function draw() {
+  // 描き終えたあと：しばらく眺めて、ゆっくり消して、描き直す
+  if (doneAt !== null) {
+    if (millis() - doneAt < HOLD_SEC * 1000) return;
+    noStroke();
+    fill(isNight ? 50 : 255, 30);
+    rect(0, 0, width, height);
+    if (++fade >= FADE_FRAMES) start();
+    return;
+  }
+
   strokeWeight(0.9);
   strokeCap(SQUARE);
   for (const m of movers) {
@@ -232,7 +250,7 @@ function draw() {
     if (!m.dead) m.draw();
   }
   movers = movers.filter((m) => !m.dead);
-  if (movers.length === 0) noLoop();
+  if (movers.length === 0) doneAt = millis();
 }
 
 function keyPressed() {
