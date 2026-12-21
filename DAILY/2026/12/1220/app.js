@@ -70,6 +70,9 @@ function begin() {
   if (trail) trail.remove();
   trail = createGraphics(width, height);
   trail.pixelDensity(1);
+  // 線の端を丸めない。丸いと、毎フレームの短い線のつなぎ目が重なって足し算で明るくなり、
+  // 軌跡が点の数珠つなぎ（デジタルっぽい見た目）になる
+  trail.strokeCap(SQUARE);
   trail.background(0);
   makeStars();
 }
