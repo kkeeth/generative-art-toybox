@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------
 
 // ---- 固定 -------------------------------------------------------
-const MAX_PARTICLES = 5600; // 同時にいられる粒子の数
+const MAX_PARTICLES = 7000; // 同時にいられる粒子の数
 const TRAIL_FADE = 10;      // 軌跡が闇に戻る速さ（小さいほど長く残る）
 const WHITE = [255, 250, 244];
 const HUES = [
@@ -128,7 +128,7 @@ function project(x, y, z) {
 // 光の川：全体の軸のまわりに、等しい間隔で傾けた軸を持つ数本の帯。
 // 半径を少しずつ変えて、何本もの川が重なり合って球をつくる
 function makeRivers() {
-  const k = floor(random(9, 13));
+  const k = floor(random(7, 10)); // 本数を減らし、1 本あたりの粒子を増やして川を太くする
   const tilt = random(0.55, 0.95);           // 全体の軸からの傾き
   const ref = abs(axis.y) < 0.9 ? createVector(0, 1, 0) : createVector(1, 0, 0);
   const u = p5.Vector.cross(axis, ref).normalize();
@@ -156,6 +156,9 @@ function makeRivers() {
       wph: random(TWO_PI),
     });
   }
+  // 1〜2 本の川だけを、青緑か黄色の川にする（全体ではなく、川ごとはっきり色づく）
+  const glintCount = random() < 0.5 ? 1 : 2;
+  for (const rv of shuffle(list.slice()).slice(0, glintCount)) rv.glint = random(GLINTS);
   return list;
 }
 
@@ -206,7 +209,7 @@ function draw() {
 
   // 生まれる量：はじめは点だけ、やがて溢れ、ほどけるころには止まる
   const emit = ease(0.04, 0.45, p) * (1 - ease(0.55, 0.72, p));
-  const n = floor(emit * 95);
+  const n = floor(emit * 120);
   for (let i = 0; i < n && particles.length < MAX_PARTICLES; i++) particles.push(new Mote(p, S));
 
   trail.blendMode(ADD);
@@ -316,19 +319,19 @@ class Mote {
     this.px = s.x;
     this.py = s.y;
     // 川の高さのまわりに、わずかな幅を持たせる
-    this.orbit = this.river.radius * random(0.86, 1.14);
+    this.orbit = this.river.radius * random(0.8, 1.2);
     this.speed = random(0.6, 1.25);
     this.age = 0;
     // 2 色のときは、生まれた向きで半分ずつ受け持つ（渦の中で 2 色が編まれる）
     this.hue = hues[hues.length === 2 && d.x * axis.z - d.z * axis.x > 0 ? 1 : 0];
     // 川の軸をほんのわずかだけ揺らして、川に厚みを持たせる
-    this.axis = p5.Vector.add(this.river.axis, p5.Vector.random3D().mult(0.08)).normalize();
-    // 3 割ほどは白に近いまま残す（すべてが赤紫に染まって暗くならないように）
-    this.tintMax = random() < 0.3 ? 0.25 : 0.75;
-    // 1 割ほどは、青緑か黄色をうっすら帯びる（全体ではなく、ところどころにだけ見える差し色）
-    if (random() < 0.12) {
-      this.hue = random(GLINTS);
-      this.tintMax = random(0.5, 0.75);
+    this.axis = p5.Vector.add(this.river.axis, p5.Vector.random3D().mult(0.12)).normalize();
+    // 1.5 割ほどは白に近いまま残す（すべてが赤紫に染まって暗くならないように）
+    this.tintMax = random() < 0.15 ? 0.25 : 0.85;
+        // 色の川に属する粒子は、その色にしっかり染まる
+    if (this.river.glint) {
+      this.hue = this.river.glint;
+      this.tintMax = random(0.8, 0.95);
     }
     this.tintDelay = random(0, 0.12);
     this.bright = random(0.5, 1);
@@ -369,10 +372,10 @@ class Mote {
     const reach = diff < 0 ? 1.5 : 0.35; // 頭の前は短く、後ろの尾は長く
     const current = exp(-sq(diff / reach));
     const riverLight = lerp(0.12 + 0.88 * current, 1, ease(0.55, 0.8, p));
-    const a = 72 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t) * riverLight;
+    const a = 60 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t) * riverLight;
     if (a >= 0.5) {
       g.stroke(lerp(WHITE[0], this.hue[0], t), lerp(WHITE[1], this.hue[1], t), lerp(WHITE[2], this.hue[2], t), a);
-      g.strokeWeight((1 + 0.4 * t) * constrain(s.f, 0.6, 1.6));
+      g.strokeWeight((1.3 + 0.4 * t) * constrain(s.f, 0.6, 1.6));
       g.line(this.px, this.py, s.x, s.y);
     }
     this.px = s.x;
