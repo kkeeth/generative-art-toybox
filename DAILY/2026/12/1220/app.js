@@ -26,6 +26,11 @@ const HUES = [
   [180, 70, 255],  // 紫
   [130, 90, 255],  // 菫
 ];
+// ところどころにうっすら混ざる差し色
+const GLINTS = [
+  [70, 225, 200],  // 青緑
+  [255, 220, 90],  // 黄
+];
 // ----------------------------------------------------------------
 
 let seed = 12345;
@@ -253,7 +258,7 @@ function field(x, y, z, p, S, orbit, ax, rv) {
   const tl = sqrt(tx * tx + ty * ty + tz * tz);
   if (tl > 0.08) { tx /= tl; ty /= tl; tz /= tl; }
 
-  const core = S * (0.03 + 0.2 * ease(0.05, 0.55, p)); // 光が溜まる半径は育っていく
+  const core = S * (0.09 + 0.14 * ease(0.05, 0.55, p)); // 光が溜まる半径は育っていく（はじめから少し大きく、最大は同じ 0.23）
   const target = core * orbit;
   const hold = 1 - ease(0.5, 0.75, p);                   // 引く力はやがてゆるむ
   const release = ease(0.55, 0.85, p);                   // 外へほどける力
@@ -320,6 +325,11 @@ class Mote {
     this.axis = p5.Vector.add(this.river.axis, p5.Vector.random3D().mult(0.08)).normalize();
     // 3 割ほどは白に近いまま残す（すべてが赤紫に染まって暗くならないように）
     this.tintMax = random() < 0.3 ? 0.25 : 0.75;
+    // 1 割ほどは、青緑か黄色をうっすら帯びる（全体ではなく、ところどころにだけ見える差し色）
+    if (random() < 0.12) {
+      this.hue = random(GLINTS);
+      this.tintMax = random(0.5, 0.75);
+    }
     this.tintDelay = random(0, 0.12);
     this.bright = random(0.5, 1);
     this.dead = false;
@@ -344,7 +354,7 @@ class Mote {
     const end = 1 - ease(0.85, 0.99, p);
     const depth = constrain(pow(s.f, 1.2), 0.55, 1.25); // 手前ほど少し明るく、奥ほど少し暗く
     // 中心のそばは控えめに（はじめに真ん中が白く飛ばないように）
-    const core = S * (0.03 + 0.2 * ease(0.05, 0.55, p));
+    const core = S * (0.09 + 0.14 * ease(0.05, 0.55, p));
     const centerDim = 0.6 + 0.4 * ease(0, core * 0.9, r);
     // 色に染まるほど暗く見えるので、そのぶん明るさを足して釣り合わせる
     const t = this.tintMax * ease(0.2 + this.tintDelay, 0.6 + this.tintDelay, p);
