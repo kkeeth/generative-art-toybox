@@ -377,7 +377,7 @@ class Mote {
     if (diff < -PI) diff += TWO_PI;
     const reach = diff < 0 ? 1.5 : 0.35; // 頭の前は短く、後ろの尾は長く
     const current = exp(-sq(diff / reach));
-    const riverLight = lerp(0.12 + 0.88 * current, 1, ease(0.55, 0.8, p));
+    const riverLight = lerp(0.3 + 0.7 * current, 1, ease(0.55, 0.8, p));
     const a = 60 * this.bright * born * far * end * depth * centerDim * (1 + 1.1 * t) * riverLight;
     if (a >= 0.5) {
       g.stroke(lerp(WHITE[0], this.hue[0], t), lerp(WHITE[1], this.hue[1], t), lerp(WHITE[2], this.hue[2], t), a);
