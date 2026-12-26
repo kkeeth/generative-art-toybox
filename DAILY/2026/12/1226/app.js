@@ -425,7 +425,7 @@ function makeWhale(kind, face, cx, cy, len, way, tilt, bend, col, box) {
   const a = tilt * way;
   const turn = (x, y) => ({ x: x * cos(a) - y * sin(a), y: x * sin(a) + y * cos(a) });
   const shape = ([x, y]) => turn(-x * way, y + bend * (x * x - 0.12));
-  const join = (segs) => segs.flatMap((seg) => spline(seg));
+  const join = (segs) => segs.flatMap((seg) => smoothLine(seg));
   const outline = [...join(kind.under), ...join(kind.over)];
   const ringLocal = [...outline, ...join(faceSegments(kind, face))]; // あごから始まり、あごに戻る
   const o = outline.map(shape);
@@ -501,7 +501,8 @@ function faceSegments(kind, face) {
 }
 
 // Catmull-Rom で、制御点のあいだをなめらかにつなぐ
-function spline(pts) {
+// （p5.js 2.x では curvePoint がなくなり、spline は別の関数の名前になったので、どちらも使わない）
+function smoothLine(pts) {
   const out = [];
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[max(0, i - 1)];
@@ -510,11 +511,16 @@ function spline(pts) {
     const p3 = pts[min(pts.length - 1, i + 2)];
     for (let k = 0; k < 14; k++) {
       const t = k / 14;
-      out.push([curvePoint(p0[0], p1[0], p2[0], p3[0], t), curvePoint(p0[1], p1[1], p2[1], p3[1], t)]);
+      out.push([catmullRom(p0[0], p1[0], p2[0], p3[0], t), catmullRom(p0[1], p1[1], p2[1], p3[1], t)]);
     }
   }
   out.push(pts[pts.length - 1]);
   return out;
+}
+
+// b から c へ向かう曲線の、t（0〜1）のところの値。a と d は、その手前と次の点
+function catmullRom(a, b, c, d, t) {
+  return 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
 }
 
 function ease(e0, e1, x) {
