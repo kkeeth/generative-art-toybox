@@ -85,7 +85,7 @@ function initializeSystem() {
   film.pixelDensity(1);
   film.background(BG[0], BG[1], BG[2]);
   // はじめの露光を少し進めておく（最初の一枚から時間の厚みがあるように）
-  for (let i = 0; i < 90; i++) step(1 / 60);
+  for (let i = 0; i < 90; i++) advance(1 / 60);
 }
 
 // 奥へ行くほど、流れは霞の中へほどけていく（地平線でばっさり切れないように）
@@ -134,7 +134,7 @@ function memIndex(x, z) {
 }
 
 function draw() {
-  step(min(deltaTime, 50) / 1000);
+  advance(min(deltaTime, 50) / 1000);
   image(film, 0, 0);
   drawHaze();
 
@@ -147,12 +147,13 @@ function draw() {
   if (showHud) drawHud();
 }
 
-function step(dt) {
+function advance(dt) {
   simTime += dt;
 
   // 露光：フィルムをゆっくり灰色へ戻す
   film.noStroke();
-  film.fill(BG[0], BG[1], BG[2], map(EXPOSURE, 0.5, 0.99, 40, 6));
+  // 透明度は整数にそろえる（何百回も重ねるので、p5.js の版ごとの端数の扱いの差が、色の差になって見える）
+  film.fill(BG[0], BG[1], BG[2], round(map(EXPOSURE, 0.5, 0.99, 40, 6)));
   film.rect(0, 0, width, height);
 
   // 波：観測点から一定の間隔で広がる
@@ -197,8 +198,10 @@ function drawHaze() {
   g.addColorStop(0, `rgba(${c},1)`);
   g.addColorStop(top / (top + height * 0.34), `rgba(${c},0.92)`);
   g.addColorStop(1, `rgba(${c},0)`);
+  ctx.save(); // 直接変えた塗りの色を、p5.js の描画に残さない
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, width, top + height * 0.34);
+  ctx.restore();
 }
 
 function drawWave() {
@@ -325,10 +328,12 @@ class Particle {
     grad.addColorStop(0, `rgba(${r | 0},${gg | 0},${b | 0},${0.9 * a})`);
     grad.addColorStop(0.15, `rgba(${r | 0},${gg | 0},${b | 0},${0.45 * a})`);
     grad.addColorStop(1, `rgba(${r | 0},${gg | 0},${b | 0},0)`);
+    ctx.save();
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(s.x, s.y, rad, 0, TWO_PI);
     ctx.fill();
+    ctx.restore();
   }
 
   gone() {
