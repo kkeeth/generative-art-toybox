@@ -6,11 +6,11 @@
 //
 //  線は左の端から波としてやってきて、水の上へ跳ねる鯨になり、
 //  海へ落ちて夕日を描き、大きくうねる波を折り返しながら下りていく。
-//  水の中でもう二頭を描き、最後の鯨の目で終わる。
+//  水の中でもう二頭を描いて、右の端へ抜けていく。
 //  鯨は、種類も、向きも、体のしなりも、表情も、一頭ずつ違う。
 //
-//  鯨の中で行き止まりになったら、描いた線の上をそっと戻って続きへ進む。
-//  （戻るあいだは何も描かない。だから線は最後まで一本のまま）
+//  筆は一度も紙から離れない。動いているあいだは、必ず線を引いている。
+//  目と尾をつなぐ線も、鯨と鯨をつなぐ線も、隠さずそのまま見せる。
 //
 //  操作
 //    クリック : 新しい情景を描き直す
@@ -18,7 +18,7 @@
 // ---------------------------------------------------------------
 
 // ---- 調整つまみ -------------------------------------------------
-const DRAW_SEC = 30;      // 描き上げるまでの時間（秒）
+const DRAW_SEC = 24;      // 描き上げるまでの時間（秒）
 const HOLD_SEC = 5;       // 描き上がってから消え始めるまで
 const FADE_SEC = 2;       // 消えていくのにかける時間
 const LINE_W = 2.2;       // 線の太さ（画面幅 1000px のとき）
@@ -26,8 +26,7 @@ const SUN_ARCS = 7;       // 太陽の弧の数（奇数）
 const SEA_ROWS = 3;       // 水平線の下の、波の段の数（奇数）
 const WAVE = 0.034;       // 波の高さ（画面の高さに対する割合）
 const WAVE_LEN = 0.125;   // 波の長さ（画面の幅に対する割合）
-const WHALE_SLOW = 0.75;  // 鯨を描くときの筆の速さ（波を 1 として）
-const BACK_FAST = 7;      // 描いた線の上を戻るときの速さ
+const WHALE_SLOW = 0.85;  // 鯨を描くときの筆の速さ（波を 1 として）
 // ----------------------------------------------------------------
 
 const PAPER = "#fafafa";
@@ -40,14 +39,12 @@ const WHALE_INKS = ["#A459D1", "#E96479", "#7B3F8C", "#C2457A"];
 //   under : あご → のど → 胸びれ → お腹 → 尾びれ → 尾びれの上の先
 //   over  : 尾びれの上の先 → 背中 → 頭 → 鼻先
 //   mouth : 鼻先 → 口の端
+//   side  : 目 → 体の中を通って、尾びれの切れ込みへ（つなぎの線）
 const HUMPBACK = {
   under: [
     [[-0.52, 0.03], [-0.505, 0.045]],
-    [[-0.505, 0.045], [-0.42, 0.058], [-0.3, 0.068]], // のどの溝
-    [[-0.3, 0.068], [-0.42, 0.058], [-0.505, 0.045]],
-    [[-0.505, 0.045], [-0.485, 0.062]],
-    [[-0.485, 0.062], [-0.4, 0.076], [-0.27, 0.088]],
-    [[-0.27, 0.088], [-0.4, 0.076], [-0.485, 0.062]],
+    // のどの溝：奥まで行って折り返す
+    [[-0.505, 0.045], [-0.42, 0.057], [-0.3, 0.064], [-0.262, 0.069], [-0.262, 0.083], [-0.3, 0.086], [-0.4, 0.076], [-0.485, 0.062]],
     [[-0.485, 0.062], [-0.45, 0.08], [-0.35, 0.105], [-0.24, 0.118]],
     [[-0.24, 0.118], [-0.16, 0.17], [-0.06, 0.235], [0.01, 0.27]], // 長い胸びれ
     [[0.01, 0.27], [-0.07, 0.205], [-0.16, 0.135]],
@@ -64,6 +61,7 @@ const HUMPBACK = {
   ],
   mouth: [[-0.55, 0.0], [-0.47, 0.02], [-0.38, 0.034], [-0.3, 0.036], [-0.255, 0.028]],
   eye: [-0.29, -0.022],
+  side: [[-0.14, 0.002], [0.02, 0.03], [0.18, 0.004], [0.32, 0.012], [0.42, 0.0], [0.51, 0.0]],
 };
 const SPERM = {
   under: [
@@ -83,6 +81,7 @@ const SPERM = {
   ],
   mouth: [[-0.52, 0.035], [-0.42, 0.048], [-0.3, 0.06], [-0.2, 0.062]],
   eye: [-0.225, 0.008],
+  side: [[-0.08, 0.0], [0.06, 0.03], [0.2, 0.0], [0.32, 0.01], [0.42, -0.002], [0.52, 0.0]],
 };
 
 // 表情：口の端の上がり下がり（マイナスで笑う）と、目の描き方
@@ -97,7 +96,7 @@ const FACES = [
 const ASPECT = 1.62;
 let W, H;
 let ink;         // 描いた線がたまっていく紙
-let route = [];  // 一本の線 { x, y, col: 色, v: 筆の速さ, back: 描いた線の上を戻っているか }
+let route = [];  // 一本の線 { x, y, col: 色, v: 筆の速さ }。となり合う点は、すべて線で結ぶ
 let times = [];  // それぞれの点に着く時刻（秒）
 let drawn = 0;   // どこまで描いたか（点の番号）
 let clock = 0;   // 描き始めてからの時間（秒）
@@ -116,6 +115,7 @@ function start() {
   drawn = 0;
   clock = 0;
   compose();
+  densify();
   // 筆の速さから、それぞれの点に着く時刻を決める
   times = [0];
   for (let i = 1; i < route.length; i++) {
@@ -126,8 +126,21 @@ function start() {
 }
 
 // ---- 線をつないでいく道具 -----------------------------------------
-function put(x, y, col, v = 1, back = false) {
-  route.push({ x, y, col, v, back });
+function put(x, y, col, v = 1) {
+  route.push({ x, y, col, v });
+}
+
+// 点の間隔を細かくそろえる（筆の先と線の端が、いつもぴったり重なるように）
+function densify() {
+  const out = [route[0]];
+  for (let i = 1; i < route.length; i++) {
+    const a = route[i - 1];
+    const b = route[i];
+    const n = max(1, ceil(dist(a.x, a.y, b.x, b.y) / 1.5));
+    for (let k = 1; k < n; k++) out.push({ x: lerp(a.x, b.x, k / n), y: lerp(a.y, b.y, k / n), col: b.col, v: b.v });
+    out.push(b);
+  }
+  route = out;
 }
 
 // いまの筆の先から (x, y) へ、向き a0 で出て a1 で着くように、色も少しずつ移しながら渡る
@@ -166,7 +179,7 @@ function compose() {
   // 波が来て、鯨が跳ねる
   waves(-14, W * 0.045, hy, 0.5, 0, swell, sea, [1, 0]);
   linkTo(leap.enter.x, leap.enter.y, 0, leap.enter.a, W * 0.05, W * 0.05, leap.col);
-  drawWhale(leap, false);
+  drawWhale(leap);
   // 海へ落ちて、夕日へ
   const land = max(W * 0.5, leap.exit.x + W * 0.05);
   linkTo(land, hy, leap.exit.a, 0.1, W * 0.05, W * 0.06, sea);
@@ -191,9 +204,11 @@ function compose() {
 
   // 水の中へ
   linkTo(big.enter.x, big.enter.y, PI, big.enter.a, W * 0.05, W * (big.way > 0 ? 0.045 : 0.085), big.col);
-  drawWhale(big, false);
+  drawWhale(big);
   linkTo(small.enter.x, small.enter.y, big.exit.a, small.enter.a, W * 0.06, W * 0.06, small.col);
-  drawWhale(small, true);
+  drawWhale(small);
+  // 右の端へ抜けていく
+  linkTo(W + 14, H * random(0.72, 0.86), small.exit.a, 0, W * 0.04, W * 0.03, sea);
 }
 
 // 波のうねり。場所によって、低い波と高い波がある（隣の段とは、ゆっくりずれていく）
@@ -274,19 +289,19 @@ function makeWhale(kind, face, cx, cy, len, way, tilt, bend, col, box) {
     p.x += dx;
     p.y += dy;
   }
-  const head = way > 0 ? tilt : -tilt;
-  // 左から来て右へ抜ける。右向きなら尾から入って鼻先へ、左向きならあごから入って尾へ
-  const chin = under[0];
-  const tip = over[0];
-  const nose = over[over.length - 1];
+  // あごから入り、ぐるりと一周して、口、目、体の中を通って、尾の切れ込みへ抜ける。
+  // 右向きの鯨は、この道をそっくり逆にたどる（尾から入って、あごへ抜ける）
+  const path = [...under, ...over, ...facePath];
+  if (way > 0) path.reverse();
+  const head = tilt * way;
   return {
-    under, over, face: facePath, way, col,
-    enter: way > 0 ? { ...tip, a: head + 0.3 } : { ...chin, a: head - 0.55 },
-    exit: way > 0 ? { ...nose, a: head + 0.15 } : { ...tip, a: head - 0.5 },
+    path, way, col,
+    enter: { ...path[0], a: way > 0 ? head : head - 0.55 },
+    exit: { ...path[path.length - 1], a: way > 0 ? head + 0.35 : head },
   };
 }
 
-// 口から目へ。目は表情ごとに形が違う
+// 口から目へ、目から尾へ。目は表情ごとに形が違う
 function faceSegments(kind, face) {
   const m = kind.mouth;
   const x0 = m[0][0];
@@ -298,48 +313,38 @@ function faceSegments(kind, face) {
   const ex = kind.eye[0];
   const ey = kind.eye[1] - 0.006 + min(0, face.mouth) * 0.6; // 笑うと目も上がる
   const corner = mouth[mouth.length - 1];
-  const r = face.eye === "wide" ? 0.027 : 0.017;
   const eye = [];
   if (face.eye === "happy" || face.eye === "sleep") {
     // 閉じた目：にっこりは山なり、ねむい目は谷なり
-    const s = face.eye === "happy" ? -1 : 1;
-    for (let i = 0; i <= 10; i++) {
-      const a = PI * (i / 10);
-      eye.push([ex + 0.027 * cos(a), ey + s * 0.021 * sin(a)]);
+    const up = face.eye === "happy" ? -1 : 1;
+    for (let i = 0; i <= 12; i++) {
+      const a = PI * (1 - i / 12);
+      eye.push([ex + 0.027 * cos(a), ey + up * 0.021 * sin(a)]);
     }
   } else {
-    const turns = face.eye === "wide" ? 2 : 1; // びっくり目は、中にもうひとつ丸
-    for (let i = 0; i <= 18 * turns; i++) {
-      const a = (TWO_PI * i) / 18;
-      const rr = i <= 18 ? r : r * max(0.35, 1 - (i - 18) / 9);
+    // 丸い目：下から入って、くるりと一周。びっくり目は、中にもうひとつ丸
+    const r = face.eye === "wide" ? 0.028 : 0.018;
+    const turns = face.eye === "wide" ? 2.6 : face.eye === "half" ? 1.25 : 1.6;
+    const n = round(turns * 20);
+    for (let i = 0; i <= n; i++) {
+      const a = HALF_PI + (TWO_PI * i) / 20;
+      const rr = face.eye === "wide" ? r * lerp(1, 0.32, ease(0.9, 1.5, i / 20)) : r;
       eye.push([ex + rr * cos(a), ey + rr * sin(a)]);
     }
-    if (face.eye === "half") eye.push([ex, ey - r * 0.1], [ex - r * 1.5, ey - r * 0.2]); // 半分とじたまぶた
+    // 半分とじたまぶた：目をまっすぐ横切って抜ける
+    if (face.eye === "half") eye.push([ex + r * 1.5, ey - r * 0.1]);
   }
-  const link = [corner, [(corner[0] + eye[0][0]) / 2 + 0.01, (corner[1] + eye[0][1]) / 2], eye[0]];
-  return [mouth, link, eye];
+  const s0 = eye[0];
+  const s1 = eye[eye.length - 1];
+  // 口の端から、頬をふくらませるように回りこんで目へ（口からひと続きの曲線）
+  const cheek = [[max(corner[0], s0[0]) + 0.02, lerp(corner[1], s0[1], 0.3)]];
+  if (s0[0] < ex - 0.01) cheek.push([ex + 0.004, lerp(corner[1], ey + 0.021, 0.62)]);
+  else cheek.push([s0[0] + 0.012, lerp(corner[1], s0[1], 0.85)]);
+  return [[...mouth, ...cheek, s0], eye, [s1, ...kind.side]];
 }
 
-function drawWhale(w, last) {
-  const go = (pts) => pts.forEach((p) => put(p.x, p.y, w.col, WHALE_SLOW));
-  const back = (pts) => pts.slice().reverse().forEach((p) => put(p.x, p.y, w.col, BACK_FAST, true));
-  if (w.way > 0) {
-    // 尾から：お腹側をあごまで描き、尾へ戻って、背中側を鼻先、口、目へ
-    go(w.under.slice().reverse());
-    back(w.under.slice().reverse());
-    go(w.over);
-    go(w.face);
-    if (!last) back(w.face);
-  } else {
-    // あごから：ぐるりと一周して、口、目へ。尾へ戻って抜ける
-    go(w.under);
-    go(w.over);
-    go(w.face);
-    if (!last) {
-      back(w.face);
-      back(w.over);
-    }
-  }
+function drawWhale(w) {
+  for (const p of w.path) put(p.x, p.y, w.col, WHALE_SLOW);
 }
 
 // Catmull-Rom で、制御点のあいだをなめらかにつなぐ
@@ -372,16 +377,12 @@ function extend(to) {
   ink.strokeJoin(ROUND);
   let i = drawn;
   while (i < to) {
-    if (route[i + 1].back) {
-      i++;
-      continue;
-    }
     // 同じ色が続くあいだは、ひと続きで引く
     const col = route[i + 1].col;
     ink.stroke(col);
     ink.beginShape();
     ink.vertex(route[i].x, route[i].y);
-    while (i < to && !route[i + 1].back && route[i + 1].col === col) {
+    while (i < to && route[i + 1].col === col) {
       i++;
       ink.vertex(route[i].x, route[i].y);
     }
